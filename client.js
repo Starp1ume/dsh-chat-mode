@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
     // 正常运行时不再依赖它：控件会实时测量 preload 注入的原生菜单宿主
     // [data-windows-menu] 的右边界，再留出 TITLEBAR_MENU_GAP 的间距。
     // 参考（兜底依据）：菜单栏从 48px 开始，[应用]≈48px + 2px 间隙 + [编辑]≈48px ≈ 146px。
-    // 只在量不到菜单宿主时（非 Windows 标题栏 / preload 未注入）才用这个值。
+    // macOS 使用会话标题栏布局，不依赖此兜底值。
     const TITLEBAR_LEFT_OFFSET = 154;
 
     // 原生 Windows 菜单宿主选择器（由 preload 的 installWindowsMenu() 注入）。
@@ -1416,7 +1416,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function segmentButton(label, active, warn, title, onClick) {
+    function segmentButton(label, active, warn, title, onClick, compact = false) {
       return h(
         'button',
         {
@@ -1427,9 +1427,9 @@ window.__ModuleLoader__.load({
           style: {
             font: 'inherit',
             fontSize: 12,
-            lineHeight: '18px',
-            height: 22,
-            padding: '0 9px',
+            lineHeight: compact ? '16px' : '18px',
+            height: compact ? 18 : 22,
+            padding: compact ? '0 8px' : '0 9px',
             borderRadius: 4,
             cursor: 'pointer',
             whiteSpace: 'nowrap',
@@ -1620,24 +1620,57 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    // 标题栏控件：紧凑分段切换（聊天/工作）+ 很小的「诊断」开关。
-    // 位置：动态跟随标题栏「编辑」菜单右侧（保留小间距），垂直居中；两种模式下都可见。
+    // macOS 的会话标题栏和窗口按钮共用一行，不能套用 Windows 菜单的固定兜底位置。
+    const macOS = document.documentElement?.dataset?.platform === 'darwin';
+    let headerMounted = false;
+
+    function HeaderControls() {
+      // 切到插件管理等全局面板时，DSH 会卸载会话标题栏。此时由 overlay 接管切换入口。
+      React.useLayoutEffect(() => {
+        headerMounted = true;
+        notify();
+        return () => {
+          headerMounted = false;
+          notify();
+        };
+      }, []);
+      return h(ModeControls, {
+        compact: true,
+        placement: {
+          alignSelf: 'flex-start',
+          marginTop: 2, // 标题栏上边距 10 + 2 + 控件高度 22 = 聊天层起点 34
+          marginInlineEnd: 10,
+          // 标题行已按同一变量留出窗口按钮的空间。相对移动控件，避免网格再多占一次。
+          position: 'relative',
+          insetInlineStart: 'max(0px, calc(var(--dsh-frame-leading-clearance, 0px) - 20px))',
+        },
+      });
+    }
+
     function TitlebarControls() {
-      useSpike();
       const menuLeft = useTitlebarLeftOffset();
+      return h(ModeControls, {
+        placement: {
+          position: 'fixed',
+          top: 'calc((var(--dsh-windows-titlebar-height, ' + TITLEBAR_HEIGHT_FALLBACK + 'px) - 26px) / 2)',
+          left: menuLeft,
+          zIndex: 45,
+        },
+      });
+    }
+
+    function ModeControls({ placement, compact = false }) {
+      useSpike();
       const chat = state.mode === 'chat';
       return h(
         'div',
         {
           ref: noDrag,
           style: {
-            position: 'fixed',
-            top: 'calc((var(--dsh-windows-titlebar-height, ' + TITLEBAR_HEIGHT_FALLBACK + 'px) - 26px) / 2)',
-            left: menuLeft,
+            ...placement,
             display: 'flex',
             alignItems: 'center',
             gap: 6,
-            zIndex: 45,
             pointerEvents: 'auto',
             fontFamily: 'inherit',
           },
@@ -1650,16 +1683,16 @@ window.__ModuleLoader__.load({
               display: 'inline-flex',
               alignItems: 'center',
               gap: 2,
-              height: 26,
+              height: compact ? 22 : 26,
               boxSizing: 'border-box',
-              padding: 2,
+              padding: compact ? 1 : 2,
               borderRadius: 6,
               border: '1px solid ' + BORDER_COLOR,
               background: 'transparent',
             },
           },
-          segmentButton('聊天', chat, false, '聊天模式', () => switchMode('chat')),
-          segmentButton('工作', !chat, true, '工作模式会消耗 token', () => switchMode('work')),
+          segmentButton('聊天', chat, false, '聊天模式', () => switchMode('chat'), compact),
+          segmentButton('工作', !chat, true, '工作模式会消耗 token', () => switchMode('work'), compact),
         ),
         h(
           'button',
@@ -1672,8 +1705,8 @@ window.__ModuleLoader__.load({
               font: 'inherit',
               fontSize: 11,
               lineHeight: '16px',
-              height: 22,
-              padding: '0 7px',
+              height: compact ? 18 : 22,
+              padding: compact ? '0 6px' : '0 7px',
               borderRadius: 4,
               cursor: 'pointer',
               whiteSpace: 'nowrap',
@@ -1698,8 +1731,8 @@ window.__ModuleLoader__.load({
                   font: 'inherit',
                   fontSize: 11,
                   lineHeight: '16px',
-                  height: 22,
-                  padding: '0 7px',
+                  height: compact ? 18 : 22,
+                  padding: compact ? '0 6px' : '0 7px',
                   borderRadius: 4,
                   cursor: 'pointer',
                   whiteSpace: 'nowrap',
@@ -2430,7 +2463,12 @@ window.__ModuleLoader__.load({
           : null,
         // 聊天层可见时隐藏 DSH 标题栏「收起侧栏」按钮（受控样式，无 UI）
         h(SidebarToggleHider),
-        h(TitlebarControls),
+        macOS
+          ? !headerMounted && h(ModeControls, {
+              compact: true,
+              placement: { position: 'fixed', top: 10, left: 'max(160px, 50% - 100px)', zIndex: 45 },
+            })
+          : h(TitlebarControls),
         h(PendingBringBar),
         h(DiagnosticsPanel),
         h(BringDialog),
@@ -2484,6 +2522,11 @@ window.__ModuleLoader__.load({
             SpikeRoot,
           ),
         );
+        if (macOS) {
+          ctx.slots.inject('conversation.header.leading', () =>
+            ctx.slots.register({ name: 'conversation.header.leading' }, HeaderControls),
+          );
+        }
         // 设置页：默认启动模式、网页版地址、记住上次模式、登录恢复
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register(
