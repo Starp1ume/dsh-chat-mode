@@ -87,6 +87,18 @@ window.__ModuleLoader__.load({
     // 初始值 34 来自用户按截图估算（聊天页 logo y≈30，工作模式 logo y≈64，差 34px）；
     // 不依赖 --dsh-frame-top-clearance，微调时只改这一个常量。
     const CHAT_LAYER_TOP = 34;
+    // 覆盖层始终铺满 DSH 主框架。退潮后的聊天层以 translate3d(72px, 0, 0) 隐藏保活，
+    // 即使 visibility 已是 hidden，仍会参与父级滚动容器的 scrollable overflow；而 DSH 主框架是
+    // overflow: hidden 的 grid，可被程序化/滚动定位移动。这样官方右侧栏收起再展开时会连带把
+    // 整个主框架 scrollLeft 推到 72px（左栏与右栏一起左移、右缘留白）。clip 不产生滚动容器，
+    // 直接把覆盖层的溢出限制在自己的盒内，不改变退潮位移和可见性动效。
+    const CHAT_OVERLAY_ROOT_STYLE = {
+      position: 'absolute',
+      inset: 0,
+      overflow: 'clip',
+      pointerEvents: 'none',
+      zIndex: 30,
+    };
 
     // ------------------------------------------------------------------
     // 聊天模式下隐藏 DSH 标题栏左上角按钮（受控样式，只作用于下列按钮）
@@ -3124,12 +3136,7 @@ window.__ModuleLoader__.load({
         'div',
         {
           ref: rootRef,
-          style: {
-            position: 'absolute',
-            inset: 0,
-            pointerEvents: 'none',
-            zIndex: 30,
-          },
+          style: CHAT_OVERLAY_ROOT_STYLE,
         },
         // 聊天层：始终存在于 DOM 中，只切换可见性/透明度，保证 webview 不被卸载/重载
         // 顶部从 CHAT_LAYER_TOP 开始，避免盖住标题栏（标题栏里的切换按钮仍在聊天层之上）
