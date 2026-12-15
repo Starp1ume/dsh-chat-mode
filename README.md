@@ -8,13 +8,15 @@
 
 ## 界面预览
 
-**聊天模式**：在 DSH 中使用 DeepSeek 官方网页版。
+以下截图来自当前版本（浅色主题）。模式切换条的选中色、切换浪光与「聊天模式」设置页卡片都会跟随 DSH 当前主题；个人聊天标题、工作区与部分会话名称已用灰色色块遮挡。
 
-![聊天模式界面（聊天标题已打码）](assets/screenshots/chat-mode.png)
+**聊天模式**：在 DSH 中使用 DeepSeek 官方网页版。顶栏只保留主题色滑动切换条与「带入工作」，不再显示诊断按钮。
 
-**工作模式**：切换回 DSH 原生 Agent 界面。
+![聊天模式界面（浅色主题；个人聊天标题已打码）](assets/screenshots/chat-mode.png)
 
-![工作模式界面（聊天与工作区名称已打码）](assets/screenshots/work-mode.png)
+**工作模式**：切换回 DSH 原生 Agent 界面，切换条同样跟随当前主题强调色。
+
+![工作模式界面（浅色主题；工作区和部分会话名称已打码）](assets/screenshots/work-mode.png)
 
 ## 功能
 
