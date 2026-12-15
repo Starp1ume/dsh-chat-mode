@@ -37,7 +37,7 @@ test('诊断面板内嵌在聊天模式设置底部，带明确的关闭按钮',
 
 test('设置页按卡片分组，常用操作一眼可辨，复杂说明默认折叠', () => {
   assert.ok(source.includes('data-chat-settings-page'));
-  for (const title of ['启动偏好', '网页入口', '带入工作', '登录恢复', '诊断与排障']) {
+  for (const title of ['滑块颜色', '启动偏好', '网页入口', '带入工作', '登录恢复', '诊断与排障']) {
     assert.ok(settings.includes(`'${title}'`), `missing section ${title}`);
   }
   assert.ok(settings.includes("choiceCard('chat', '聊天'"));
