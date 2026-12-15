@@ -39,6 +39,7 @@ test('选中的聊天与工作都使用主题强调色和白色文字', () => {
     assert.equal(props.style.border, '1px solid transparent');
     assert.equal(props.style.fontWeight, 600);
     assert.equal(props.style.opacity, 1);
+    assert.match(props.style.transition, /background-color 180ms/);
   }
 });
 

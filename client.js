@@ -58,9 +58,27 @@ window.__ModuleLoader__.load({
 
     // 聊天模式下把原生菜单左移到这个位置（px），让菜单回到隐藏按钮原来的左边缘，
     // 消除标题栏左侧空白。只覆盖 DSH 的 CSS 变量 --dsh-windows-menu-start，
-    // 且只在受控期间生效（html[data-chat-mode-hide-toggle="1"]）；撤销属性后自动恢复
-    // DSH 原值（展开 48px、收起 84px）。依赖 DSH 的变量名，改版失效时只是空白回来。
+    // 且只在受控期间生效（html[data-chat-mode-hide-toggle="1"]）；撤销属性后恢复
+    // DSH 原值（展开 48px、收起 84px）。菜单和插件切换条都会沿 left 平滑动，而不是瞬移。
     const CHAT_MODE_MENU_START = 12;
+    // preload 菜单宿主的默认 left（展开侧栏时 DSH 不在 html 上声明变量，由该兜底生效）。
+    const WINDOWS_MENU_START_FALLBACK = 48;
+
+    // 「潮汐」过渡：进入聊天时聊天层从右侧向左漫入，工作主面板被轻轻推向左侧；
+    // 回到工作时两者一起向右退潮。位移以 px 计，时长以 ms 计（遵守减少动态效果）。
+    const CHAT_TIDE_DISTANCE = 72;
+    const WORK_TIDE_RECEDE = 16;
+    const CHAT_TIDE_WAKE_WIDTH = 180;
+    const TIDE_SWELL_EASE = 'cubic-bezier(0.16, 0.84, 0.24, 1)';
+    const TIDE_EBB_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+    const TIDE_GLIDE_EASE = 'cubic-bezier(0.22, 0.9, 0.24, 1)';
+    const TIDE_CHROME_MS = 480;
+    const TIDE_CONTROL_HIDE_OPACITY_MS = 220;
+    const TIDE_CONTROL_HIDE_TRANSFORM_MS = 300;
+    const CHAT_TIDE_ENTER_OPACITY_MS = 300;
+    const CHAT_TIDE_ENTER_TRANSFORM_MS = 560;
+    const CHAT_TIDE_EXIT_OPACITY_MS = 320;
+    const CHAT_TIDE_EXIT_TRANSFORM_MS = 420;
 
     // 标题栏高度兜底（px）。html 上的 --dsh-windows-titlebar-height 由 preload 设为 40px。
     const TITLEBAR_HEIGHT_FALLBACK = 40;
@@ -77,26 +95,58 @@ window.__ModuleLoader__.load({
     // 这些按钮没有稳定的 data-* 属性，class 是构建时自动生成的，因此只能按 aria-label 精确匹配；
     // 收起态的新会话图标用 [data-sidebar-collapsed="true"] 限定，避免误隐藏展开态侧栏里的同名按钮。
     // ------------------------------------------------------------------
-    // 常量开关：false 时完全不注入样式/属性，按钮保持原样。
+    // 常量开关：false 时不隐藏或移动这些按钮；菜单/主面板的潮汐过渡不受影响。
     const HIDE_DSH_SIDEBAR_BUTTON = true;
     // 挂在 <html> 上的属性名；聊天层可见时设为 "1"，撤销时移除。
     const DSH_SIDEBAR_HIDE_ATTR = 'data-chat-mode-hide-toggle';
-    // 注入 <head> 的受控样式：只隐藏这些按钮（仍占位，不影响标题栏布局），并把标题栏原生菜单左移，
-    // 消除隐藏按钮左侧的空白。两条规则挂在同一个 <style> 里，随受控属性一起撤销。
-    // 菜单左移只覆盖 --dsh-windows-menu-start（DSH 用它给 preload 菜单宿主设 left），
-    // 切换条仍按「菜单右边界 + 8px」动态测量，所以两者会一起移动、不会重叠。
-    const DSH_SIDEBAR_HIDE_CSS =
-      [
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] button[aria-label="收起侧边栏"]',
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] button[aria-label="Collapse sidebar"]',
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] button[aria-label="打开侧边栏"]',
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] button[aria-label="Open sidebar"]',
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] [data-sidebar-collapsed="true"] button[aria-label="新建会话"]',
-        'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] [data-sidebar-collapsed="true"] button[aria-label="New session"]',
-      ].join(', ') +
-      ' { visibility: hidden !important; pointer-events: none !important; }' +
-      '\nhtml[' + DSH_SIDEBAR_HIDE_ATTR + '="1"][data-windows-titlebar] { --dsh-windows-menu-start: ' +
-      CHAT_MODE_MENU_START + 'px !important; }';
+    // 被潮水暂时淹没的左上空控件（仍占位，不影响标题栏布局）。
+    const DSH_CONTROL_SELECTORS = [
+      'button[aria-label="收起侧边栏"]',
+      'button[aria-label="Collapse sidebar"]',
+      'button[aria-label="打开侧边栏"]',
+      'button[aria-label="Open sidebar"]',
+      '[data-sidebar-collapsed="true"] button[aria-label="新建会话"]',
+      '[data-sidebar-collapsed="true"] button[aria-label="New session"]',
+    ];
+    const DSH_CONTROL_SELECTOR = DSH_CONTROL_SELECTORS.join(', ');
+    const DSH_HIDDEN_CONTROL_SELECTOR = DSH_CONTROL_SELECTORS.map(
+      (selector) => 'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"] ' + selector,
+    ).join(', ');
+    const TIDE_CONTROL_HIDDEN_TRANSFORM = 'translate3d(0, 26px, 0) scale(0.76)';
+    const WORK_SURFACE_ATTR = 'data-chat-mode-recede';
+    const CHAT_VISIBLE_ATTR = 'data-chat-mode-chat-visible';
+    // 插件存活期间常驻 <head> 的动效样式（不再是只在聊天模式插入）：
+    // - 被隐藏的 DSH 左上控件下沉淡出，返回时从下方浮起；
+    // - 原生菜单的 left 随 --dsh-windows-menu-start 平滑动；
+    // - 工作主面板在聊天层漫入时轻退、变暗，退潮时归位；
+    // - 系统启用「减少动态效果」时全部关闭，只做即时切换。
+    const DSH_TIDE_CSS = [
+      'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"][data-windows-titlebar] { --dsh-windows-menu-start: ' +
+        CHAT_MODE_MENU_START + 'px !important; }',
+      'html[data-windows-titlebar] [data-windows-menu] { transition: left ' +
+        TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE + ' !important; }',
+      DSH_CONTROL_SELECTOR + ' { transition: opacity ' +
+        TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE + ', transform ' +
+        TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE + ', visibility 0s linear 0s !important; }',
+      DSH_HIDDEN_CONTROL_SELECTOR + ' { opacity: 0 !important; transform: ' +
+        TIDE_CONTROL_HIDDEN_TRANSFORM + ' !important; pointer-events: none !important; visibility: hidden !important; transition: opacity ' +
+        TIDE_CONTROL_HIDE_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ', transform ' +
+        TIDE_CONTROL_HIDE_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', visibility 0s linear ' +
+        TIDE_CONTROL_HIDE_TRANSFORM_MS + 'ms !important; }',
+      '[' + WORK_SURFACE_ATTR + '] { transition: transform ' +
+        CHAT_TIDE_EXIT_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', opacity ' +
+        CHAT_TIDE_EXIT_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ' !important; }',
+      'html[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] { transform: translate3d(-' +
+        WORK_TIDE_RECEDE + 'px, 0, 0); opacity: 0.82; transition: transform ' +
+        CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', opacity ' +
+        CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ' !important; }',
+      '@media (prefers-reduced-motion: reduce) {',
+      '  html[data-windows-titlebar] [data-windows-menu], ' + DSH_CONTROL_SELECTOR + ', ' +
+        DSH_HIDDEN_CONTROL_SELECTOR + ' { transition: none !important; }',
+      '  [' + WORK_SURFACE_ATTR + '], html[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR +
+        '] { transition: none !important; transform: none !important; opacity: 1 !important; }',
+      '}',
+    ].join('\n');
 
     // ------------------------------------------------------------------
     // 「带入工作」一键带入（读取网页中选中的文字）
@@ -1443,18 +1493,295 @@ window.__ModuleLoader__.load({
             color: active ? '#fff' : LABEL_COLOR,
             fontWeight: active ? 600 : 400,
             opacity: active ? 1 : 0.66,
+            transition: 'background-color 180ms ease, color 180ms ease, opacity 180ms ease',
           },
         },
         label,
       );
     }
 
-    // 标题栏控件的动态左偏移：测量原生菜单宿主 [data-windows-menu] 的右边界，
+    // 标题栏「聊天 / 工作」使用真正的滑动胶囊：两个标签保持透明，由同一个指示层在两段之间平移。
+    // 稍微回弹的潮汐缓动 + 随宽度变化，滑动时像一滴水被推向另一侧，而不是底色瞬切。
+    const MODE_CONTROL_GAP = 6;
+    const MODE_THUMB_SLIDE_MS = 420;
+    const MODE_THUMB_EASE = 'cubic-bezier(0.32, 1.18, 0.56, 1)';
+    const MODE_THUMB_LABEL_MS = 300;
+    const TIDE_BRING_OPEN_MAX_WIDTH = 64;
+    const TIDE_BRING_HIDDEN_TRANSFORM = 'translate3d(-10px, 0, 0) scale(0.92)';
+    const TIDE_BRING_ENTER_MS = 380;
+    const TIDE_BRING_ENTER_DELAY_MS = 90;
+    const TIDE_BRING_ENTER_OPACITY_MS = 260;
+    const TIDE_BRING_EXIT_MS = 260;
+    const TIDE_BRING_EXIT_OPACITY_MS = 200;
+
+    function modeThumbStyle(thumb, animate, reducedMotion = false) {
+      if (!thumb) {
+        return {
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          opacity: 0,
+          pointerEvents: 'none',
+          transform: 'translate3d(0, 0, 0)',
+        };
+      }
+      return {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        zIndex: 0,
+        width: thumb.width,
+        height: thumb.height,
+        opacity: 1,
+        pointerEvents: 'none',
+        borderRadius: 4,
+        background: ACCENT_COLOR,
+        boxShadow:
+          '0 2px 8px color-mix(in srgb, ' + ACCENT_COLOR +
+          ' 34%, transparent), inset 0 1px 0 rgba(255,255,255,.16)',
+        transform: 'translate3d(' + thumb.x + 'px, ' + thumb.y + 'px, 0)',
+        willChange: 'transform',
+        transition: animate && !reducedMotion
+          ? 'transform ' + MODE_THUMB_SLIDE_MS + 'ms ' + MODE_THUMB_EASE +
+            ', width ' + MODE_THUMB_SLIDE_MS + 'ms ' + MODE_THUMB_EASE +
+            ', height ' + MODE_THUMB_SLIDE_MS + 'ms ' + MODE_THUMB_EASE
+          : 'none',
+      };
+    }
+
+    // 「带入工作」始终留在 DOM 中：进入聊天时像潮水漫上来一样向右展开并淡入，
+    // 返回工作时向左收拢淡出。收起态的负外边距抵消 flex gap，不在顶栏留下空位。
+    function bringButtonMotionStyle(open, reducedMotion = false) {
+      if (reducedMotion) {
+        return {
+          maxWidth: open ? TIDE_BRING_OPEN_MAX_WIDTH + 'px' : '0px',
+          marginLeft: open ? '0px' : '-' + MODE_CONTROL_GAP + 'px',
+          opacity: open ? 0.85 : 0,
+          transform: 'none',
+          visibility: open ? 'visible' : 'hidden',
+          pointerEvents: open ? 'auto' : 'none',
+          transition: 'none',
+        };
+      }
+      if (open) {
+        return {
+          maxWidth: TIDE_BRING_OPEN_MAX_WIDTH + 'px',
+          marginLeft: '0px',
+          opacity: 0.85,
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          visibility: 'visible',
+          pointerEvents: 'auto',
+          transition:
+            'max-width ' + TIDE_BRING_ENTER_MS + 'ms ' + TIDE_SWELL_EASE +
+              ' ' + TIDE_BRING_ENTER_DELAY_MS + 'ms, ' +
+            'opacity ' + TIDE_BRING_ENTER_OPACITY_MS + 'ms ease ' +
+              TIDE_BRING_ENTER_DELAY_MS + 'ms, ' +
+            'transform ' + TIDE_BRING_ENTER_MS + 'ms ' + TIDE_SWELL_EASE +
+              ' ' + TIDE_BRING_ENTER_DELAY_MS + 'ms, ' +
+            'margin-left ' + TIDE_BRING_ENTER_MS + 'ms ' + TIDE_SWELL_EASE +
+              ' ' + TIDE_BRING_ENTER_DELAY_MS + 'ms, ' +
+            'visibility 0s linear 0s',
+        };
+      }
+      return {
+        maxWidth: '0px',
+        marginLeft: '-' + MODE_CONTROL_GAP + 'px',
+        opacity: 0,
+        transform: TIDE_BRING_HIDDEN_TRANSFORM,
+        visibility: 'hidden',
+        pointerEvents: 'none',
+        transition:
+          'max-width ' + TIDE_BRING_EXIT_MS + 'ms ' + TIDE_EBB_EASE + ', ' +
+          'opacity ' + TIDE_BRING_EXIT_OPACITY_MS + 'ms ease, ' +
+          'transform ' + TIDE_BRING_EXIT_MS + 'ms ' + TIDE_EBB_EASE + ', ' +
+          'margin-left ' + TIDE_BRING_EXIT_MS + 'ms ' + TIDE_EBB_EASE + ', ' +
+          'visibility 0s linear ' + TIDE_BRING_EXIT_MS + 'ms',
+      };
+    }
+
+    function sliderSegmentButton(label, active, title, onClick, compact, reducedMotion) {
+      return h(
+        'button',
+        {
+          type: 'button',
+          'data-mode-option': label === '聊天' ? 'chat' : 'work',
+          title,
+          onClick,
+          ref: noDrag,
+          style: {
+            position: 'relative',
+            zIndex: 1,
+            font: 'inherit',
+            fontSize: 12,
+            lineHeight: compact ? '16px' : '18px',
+            height: compact ? 18 : 22,
+            padding: compact ? '0 8px' : '0 9px',
+            borderRadius: 4,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            border: '1px solid transparent',
+            background: 'transparent',
+            color: active ? '#fff' : LABEL_COLOR,
+            fontWeight: active ? 600 : 400,
+            opacity: active ? 1 : 0.66,
+            transition: reducedMotion
+              ? 'none'
+              : 'color ' + MODE_THUMB_LABEL_MS + 'ms ' + TIDE_GLIDE_EASE +
+                ', opacity ' + MODE_THUMB_LABEL_MS + 'ms ' + TIDE_GLIDE_EASE,
+          },
+        },
+        label,
+      );
+    }
+
+    function ModeSlider({ chat, compact = false }) {
+      const groupRef = React.useRef(null);
+      const [thumb, setThumb] = React.useState(null);
+      const [animate, setAnimate] = React.useState(false);
+      const reducedMotion = prefersReducedMotion();
+      const measure = () => {
+        const group = groupRef.current;
+        if (!group) return;
+        const target = group.querySelector('[data-mode-option="' + (chat ? 'chat' : 'work') + '"]');
+        if (!target) return;
+        const groupRect = group.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const next = {
+          x: targetRect.left - groupRect.left - group.clientLeft,
+          y: targetRect.top - groupRect.top - group.clientTop,
+          width: targetRect.width,
+          height: targetRect.height,
+        };
+        setThumb((current) =>
+          current &&
+          Math.abs(current.x - next.x) < 0.05 &&
+          Math.abs(current.y - next.y) < 0.05 &&
+          Math.abs(current.width - next.width) < 0.05 &&
+          Math.abs(current.height - next.height) < 0.05
+            ? current
+            : next,
+        );
+      };
+      React.useLayoutEffect(measure, [chat, compact]);
+      React.useEffect(() => {
+        if (animate || !thumb) return undefined;
+        // 首帧完成定位后再开启过渡，避免首次挂载时胶囊从 0 滑到选中项。
+        // 用定时器而非 rAF：窗口不在前台时机也能在下次可见前进入可过渡状态。
+        const timer = setTimeout(() => setAnimate(true), 30);
+        return () => clearTimeout(timer);
+      }, [animate, thumb]);
+      React.useEffect(() => {
+        const group = groupRef.current;
+        if (!group || typeof ResizeObserver !== 'function') return undefined;
+        const observer = new ResizeObserver(measure);
+        observer.observe(group);
+        return () => observer.disconnect();
+      }, [chat, compact]);
+
+      return h(
+        'div',
+        {
+          ref: (node) => {
+            groupRef.current = node;
+            noDrag(node);
+          },
+          'data-mode-slider': '1',
+          style: {
+            position: 'relative',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 2,
+            height: compact ? 22 : 26,
+            boxSizing: 'border-box',
+            padding: compact ? 1 : 2,
+            borderRadius: 6,
+            border: '1px solid ' + BORDER_COLOR,
+            background: 'transparent',
+          },
+        },
+        h('span', {
+          'data-mode-thumb': '1',
+          'aria-hidden': 'true',
+          style: modeThumbStyle(thumb, animate, reducedMotion),
+        }),
+        sliderSegmentButton('聊天', chat, '聊天模式', () => switchMode('chat'), compact, reducedMotion),
+        sliderSegmentButton('工作', !chat, '工作模式会消耗 token', () => switchMode('work'), compact, reducedMotion),
+      );
+    }
+
+    // 潮汐进退：聊天层从右侧（+CHAT_TIDE_DISTANCE）向左漫入，退潮时向右退回并淡出。
+    // display 直接切换不会触发 CSS transition，因此隐藏态改用 opacity/transform/visibility，
+    // 让 webview 始终留在 DOM 中（不卸载、不重载），并且快速反向切换时从当前进度折返。
+    const CHAT_LAYER_HIDDEN_TRANSFORM = 'translate3d(' + CHAT_TIDE_DISTANCE + 'px, 0, 0)';
+    // 随聊天层一起移动的「潮光」：只在层左侧离岸的空隙里露出，静止时完全在视口外，
+    // 不挡任何点击；两团错开的主题强调色柔光像涌浪的浪脊，不给正文加滤镜。
+    const CHAT_TIDE_WAKE_STYLE = {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: -CHAT_TIDE_WAKE_WIDTH,
+      width: CHAT_TIDE_WAKE_WIDTH,
+      pointerEvents: 'none',
+      background:
+        'radial-gradient(120% 62% at 100% 16%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 34%, transparent) 0%, transparent 70%), ' +
+        'radial-gradient(135% 76% at 100% 84%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 24%, transparent) 0%, transparent 72%), ' +
+        'linear-gradient(90deg, transparent 14%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 8%, transparent) 52%, color-mix(in srgb, ' + ACCENT_COLOR + ' 30%, transparent) 100%)',
+    };
+    function prefersReducedMotion() {
+      try {
+        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch {
+        return false;
+      }
+    }
+
+    function chatLayerMotionStyle(showChat, inspecting, reducedMotion = false) {
+      const opacity = showChat ? (inspecting ? 0.45 : 1) : 0;
+      if (reducedMotion) {
+        return {
+          opacity,
+          transform: 'none',
+          visibility: showChat ? 'visible' : 'hidden',
+          transition: 'none',
+        };
+      }
+      if (showChat) {
+        return {
+          opacity,
+          transform: 'translate3d(0, 0, 0)',
+          visibility: 'visible',
+          transition:
+            'opacity ' + CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ', ' +
+            'transform ' + CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', ' +
+            'visibility 0s linear 0s',
+        };
+      }
+      return {
+        opacity,
+        transform: CHAT_LAYER_HIDDEN_TRANSFORM,
+        visibility: 'hidden',
+        transition:
+          'opacity ' + CHAT_TIDE_EXIT_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ', ' +
+          'transform ' + CHAT_TIDE_EXIT_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', ' +
+          'visibility 0s linear ' + CHAT_TIDE_EXIT_TRANSFORM_MS + 'ms',
+      };
+    }
+
+    // 标题栏控件的动态左偏移：测量原生菜单的宽度和该时刻的目标起点，
     // 让整组控件跟随菜单移动（收起侧栏时菜单从 48px 移到 84px，「新建聊天」按钮出现）。
+    // 菜单自身用 CSS 过渡 left；这里读的是 DSH 变量给出的目标起点，而不是动画中途的 rect.left，
+    // 否则只会采到旧的中间位置，控件无法和菜单一起滑到终点。
     // 不轮询：只在窗口尺寸变化、菜单自身尺寸变化、侧栏折叠状态变化时重新测量。
     // 测不到菜单（Web 环境 / preload 未注入）时回退到 TITLEBAR_LEFT_OFFSET。
     function useTitlebarLeftOffset() {
       const [left, setLeft] = React.useState(TITLEBAR_LEFT_OFFSET);
+      // 首次测量完成前不启用 left 过渡，避免控件从兜底位置滑向真实位置。
+      const [ready, setReady] = React.useState(false);
       React.useEffect(() => {
         let disposed = false;
         const timers = [];
@@ -1471,7 +1798,21 @@ window.__ModuleLoader__.load({
             if (menu) {
               const rect = menu.getBoundingClientRect();
               // width 为 0 说明菜单还没布局完成（或已隐藏），保留兜底值，等下一次测量。
-              if (rect.width > 0 && rect.right > 0) next = Math.round(rect.right) + TITLEBAR_MENU_GAP;
+              if (rect.width > 0) {
+                // 展开态下 DSH 不会在 html 上声明该变量；此处使用 preload 的默认值。
+                // 此时不能回退到 rect.right：菜单可能正处在 left 过渡中，读到的只是中间位置。
+                let menuStart = WINDOWS_MENU_START_FALLBACK;
+                try {
+                  const configuredStart = parseFloat(
+                    getComputedStyle(document.documentElement).getPropertyValue('--dsh-windows-menu-start'),
+                  );
+                  if (Number.isFinite(configuredStart)) menuStart = configuredStart;
+                } catch {
+                  // 读不到变量时使用 preload 的 48px 默认值
+                }
+                next = Math.round(menuStart + rect.width) + TITLEBAR_MENU_GAP;
+                setReady(true);
+              }
             }
           } catch {
             // 保持兜底值
@@ -1556,39 +1897,50 @@ window.__ModuleLoader__.load({
           if (layoutObserver) layoutObserver.disconnect();
         };
       }, []);
-      return left;
+      return { left, ready };
     }
 
     // ------------------------------------------------------------------
-    // 受控隐藏 DSH 标题栏按钮（用属性开关 + 一条样式规则，仍占位、布局不变）
+    // 受控隐藏 DSH 左上控件 + 潮汐联动样式（属性开关，仍占位、布局不变）
     // ------------------------------------------------------------------
     // 为什么不用遮罩：该按钮 z-index:30，在 overlay 层（z-index:20）之上，遮罩盖不住也挡不到点击；
     // 这里改为在聊天层可见时隐藏它。
     // 选择器只认 aria-label（中英）与 data-sidebar-collapsed，不使用自动生成的 class，不修改其它元素。
     let sidebarHideStyle = null;
 
-    function applySidebarToggleHiding() {
+    function ensureTideStyles() {
       try {
-        if (!HIDE_DSH_SIDEBAR_BUTTON) return;
         if (typeof document === 'undefined' || !document.documentElement) return;
-        // 只在聊天模式、聊天层可见（webview 桥可用）时隐藏
-        if (state.mode !== 'chat' || state.bridge !== 'ok') return;
         // 规则本身只匹配上述按钮，没有匹配对象时无副作用，因此不需要先 querySelector 探测。
         if (!sidebarHideStyle) {
           const style = document.createElement('style');
-          style.setAttribute('data-chat-mode-style', 'hide-dsh-sidebar-toggle');
-          style.textContent = DSH_SIDEBAR_HIDE_CSS;
+          style.setAttribute('data-chat-mode-style', 'tide-motion');
+          style.textContent = DSH_TIDE_CSS;
           (document.head || document.documentElement).appendChild(style);
           sidebarHideStyle = style;
         }
-        document.documentElement.setAttribute(DSH_SIDEBAR_HIDE_ATTR, '1');
       } catch {
         // 任何异常都按"撤销"处理，不影响插件其它功能
         clearSidebarToggleHiding();
       }
     }
 
-    // 统一清理函数：移除 <html> 上的属性 + 删除注入的 <style>；幂等，可在任何时机调用。
+    function applySidebarToggleHiding() {
+      try {
+        if (typeof document === 'undefined' || !document.documentElement) return;
+        // 样式常驻以支持退出时的退潮过渡；只有属性随「聊天模式 + 桥可用」切换。
+        ensureTideStyles();
+        if (HIDE_DSH_SIDEBAR_BUTTON && state.mode === 'chat' && state.bridge === 'ok') {
+          document.documentElement.setAttribute(DSH_SIDEBAR_HIDE_ATTR, '1');
+        } else {
+          document.documentElement.removeAttribute(DSH_SIDEBAR_HIDE_ATTR);
+        }
+      } catch {
+        clearSidebarToggleHiding();
+      }
+    }
+
+    // 插件卸载时的统一清理：移除 <html> 上的属性 + 删除注入的 <style>；幂等。
     function clearSidebarToggleHiding() {
       try {
         if (typeof document !== 'undefined' && document.documentElement) {
@@ -1608,16 +1960,15 @@ window.__ModuleLoader__.load({
     }
 
     // 无 UI 的同步组件：按「模式 / webview 桥 / 开关」启用或撤销受控隐藏。
-    // 条件不满足（工作模式、聊天层不可见、开关关闭）时立即撤销；组件卸载时也撤销。
+    // 条件不满足时撤销隐藏属性，但保留动效样式让控件能平滑浮回；组件卸载时再统一清理。
     // 插件被整体卸载时的兜底清理在 apply 的 ctx.effect 里。
     function SidebarToggleHider() {
       useSpike();
       const active = HIDE_DSH_SIDEBAR_BUTTON && state.mode === 'chat' && state.bridge === 'ok';
       React.useEffect(() => {
-        if (active) applySidebarToggleHiding();
-        else clearSidebarToggleHiding();
-        return () => clearSidebarToggleHiding();
+        applySidebarToggleHiding();
       }, [active]);
+      React.useEffect(() => () => clearSidebarToggleHiding(), []);
       return null;
     }
 
@@ -1649,13 +2000,17 @@ window.__ModuleLoader__.load({
     }
 
     function TitlebarControls() {
-      const menuLeft = useTitlebarLeftOffset();
+      const { left: menuLeft, ready: menuReady } = useTitlebarLeftOffset();
+      const leftTransition = !menuReady || prefersReducedMotion()
+        ? 'none'
+        : 'left ' + TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE;
       return h(ModeControls, {
         placement: {
           position: 'fixed',
           top: 'calc((var(--dsh-windows-titlebar-height, ' + TITLEBAR_HEIGHT_FALLBACK + 'px) - 26px) / 2)',
           left: menuLeft,
           zIndex: 45,
+          transition: leftTransition,
         },
       });
     }
@@ -1671,30 +2026,12 @@ window.__ModuleLoader__.load({
             ...placement,
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
+            gap: MODE_CONTROL_GAP,
             pointerEvents: 'auto',
             fontFamily: 'inherit',
           },
         },
-        h(
-          'div',
-          {
-            ref: noDrag,
-            style: {
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 2,
-              height: compact ? 22 : 26,
-              boxSizing: 'border-box',
-              padding: compact ? 1 : 2,
-              borderRadius: 6,
-              border: '1px solid ' + BORDER_COLOR,
-              background: 'transparent',
-            },
-          },
-          segmentButton('聊天', chat, '聊天模式', () => switchMode('chat'), compact),
-          segmentButton('工作', !chat, '工作模式会消耗 token', () => switchMode('work'), compact),
-        ),
+        h(ModeSlider, { chat, compact }),
         h(
           'button',
           {
@@ -1719,33 +2056,39 @@ window.__ModuleLoader__.load({
           },
           '诊断',
         ),
-        // 「带入工作模式」：只在聊天模式显示（把剪贴板/选中文字经确认后填入工作输入框）
-        chat
-          ? h(
-              'button',
-              {
-                type: 'button',
-                ref: noDrag,
-                title: '把网页里选中的文字（加模板）填入工作模式输入框（只填入，不自动发送）',
-                onClick: startBringFromSelection,
-                style: {
-                  font: 'inherit',
-                  fontSize: 11,
-                  lineHeight: '16px',
-                  height: compact ? 18 : 22,
-                  padding: compact ? '0 6px' : '0 7px',
-                  borderRadius: 4,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  border: '1px solid ' + BORDER_COLOR,
-                  background: 'transparent',
-                  color: LABEL_COLOR,
-                  opacity: 0.85,
-                },
-              },
-              '带入工作',
-            )
-          : null,
+        // 「带入工作模式」：按钮常驻，在聊天模式以潮水展开的方式出现；离开时收拢淡出。
+        // 这样既能过渡，又不会在切换瞬间增加/删除 flex 子项导致整排控件跳动。
+        h(
+          'button',
+          {
+            type: 'button',
+            ref: noDrag,
+            'data-bring-button': chat ? 'open' : 'closed',
+            title: '把网页里选中的文字（加模板）填入工作模式输入框（只填入，不自动发送）',
+            onClick: startBringFromSelection,
+            tabIndex: chat ? undefined : -1,
+            'aria-hidden': chat ? undefined : true,
+            style: {
+              font: 'inherit',
+              fontSize: 11,
+              lineHeight: '16px',
+              height: compact ? 18 : 22,
+              padding: compact ? '0 6px' : '0 7px',
+              borderRadius: 4,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              border: '1px solid ' + BORDER_COLOR,
+              background: 'transparent',
+              color: LABEL_COLOR,
+              flex: '0 0 auto',
+              boxSizing: 'border-box',
+              overflow: 'hidden',
+              transformOrigin: 'left center',
+              ...bringButtonMotionStyle(chat, prefersReducedMotion()),
+            },
+          },
+          '带入工作',
+        ),
       );
     }
 
@@ -2369,6 +2712,7 @@ window.__ModuleLoader__.load({
     function SpikeRoot() {
       useSpike();
       const containerRef = React.useRef(null);
+      const rootRef = React.useRef(null);
 
       React.useEffect(() => {
         if (state.mode === 'chat' && containerRef.current) {
@@ -2379,9 +2723,69 @@ window.__ModuleLoader__.load({
       const chatVisible = state.mode === 'chat';
       const showChat = chatVisible && state.bridge === 'ok';
 
+      // 给 DSH 的工作主列（grid 第 2 列）打上插件私有标记，让潮汐样式只让它轻退/归位。
+      // 不移动侧栏列：左上角的侧栏开关是 fixed，移动它的祖先会改变包含块并造成新的跳动。
+      React.useEffect(() => {
+        try {
+          const rootNode = rootRef.current;
+          const overlayLayer = rootNode && rootNode.closest ? rootNode.closest('[data-shell-overlay]') : null;
+          const frame = overlayLayer && overlayLayer.parentElement;
+          if (!frame) return undefined;
+          let surface = null;
+          for (const node of Array.from(frame.children)) {
+            if (
+              node === overlayLayer ||
+              node.nodeType !== 1 ||
+              node.hasAttribute('data-shell-leading') ||
+              node.hasAttribute('data-shell-bottom')
+            ) {
+              continue;
+            }
+            try {
+              if (getComputedStyle(node).gridColumnStart === '2') {
+                surface = node;
+                break;
+              }
+            } catch {
+              // 继续找
+            }
+          }
+          if (!surface) return undefined;
+          surface.setAttribute(WORK_SURFACE_ATTR, '');
+          return () => {
+            try {
+              surface.removeAttribute(WORK_SURFACE_ATTR);
+            } catch {
+              // 节点已卸载
+            }
+          };
+        } catch {
+          return undefined;
+        }
+      }, []);
+
+      // 工作主列的状态：聊天层完全显现时后退并压暗；退潮时移除属性自然过渡回来。
+      React.useEffect(() => {
+        try {
+          const html = document.documentElement;
+          if (showChat) html.setAttribute(CHAT_VISIBLE_ATTR, '1');
+          else html.removeAttribute(CHAT_VISIBLE_ATTR);
+          return () => {
+            try {
+              html.removeAttribute(CHAT_VISIBLE_ATTR);
+            } catch {
+              // 忽略
+            }
+          };
+        } catch {
+          return undefined;
+        }
+      }, [showChat]);
+
       return h(
         'div',
         {
+          ref: rootRef,
           style: {
             position: 'absolute',
             inset: 0,
@@ -2389,7 +2793,7 @@ window.__ModuleLoader__.load({
             zIndex: 30,
           },
         },
-        // 聊天层：始终存在于 DOM 中，只切换 display，保证 webview 不被卸载/重载
+        // 聊天层：始终存在于 DOM 中，只切换可见性/透明度，保证 webview 不被卸载/重载
         // 顶部从 CHAT_LAYER_TOP 开始，避免盖住标题栏（标题栏里的切换按钮仍在聊天层之上）
         h(
           'div',
@@ -2401,15 +2805,15 @@ window.__ModuleLoader__.load({
               right: 0,
               bottom: 0,
               left: 0,
-              display: showChat ? 'block' : 'none',
+              display: 'block',
               background: 'var(--dsw-alias-bg-base, #fff)',
-              opacity: state.inspecting ? 0.45 : 1,
               outline: state.inspecting ? '3px dashed rgba(255,64,64,.95)' : 'none',
-              transition: 'opacity 120ms linear',
               pointerEvents: showChat ? 'auto' : 'none',
               zIndex: 1,
+              ...chatLayerMotionStyle(showChat, state.inspecting, prefersReducedMotion()),
             },
           },
+          h('div', { 'data-chat-tide-wake': '1', 'aria-hidden': 'true', style: CHAT_TIDE_WAKE_STYLE }),
           h('div', {
             ref: containerRef,
             style: { position: 'absolute', inset: 0 },
