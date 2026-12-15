@@ -7,7 +7,7 @@
 //   自己完成。工作模式就是 DSH 原生 Agent 界面，只有它调用 API、消耗 token。
 //
 // 本文件实现：
-//   - 标题栏「聊天 / 工作」分段切换（工作模式警示色 + title 提示）
+//   - 标题栏「聊天 / 工作」分段切换（选中项使用主题强调色 + title 提示）
 //   - 聊天层常驻保活：只切 display，不卸载 DOM、不重载页面
 //   - 聊天模式下遮住 DSH 标题栏左上角「收起侧栏」按钮（被聊天层盖住、点了没效果）
 //   - 设置页：默认启动模式、网页版地址（https 校验）、记住上次模式、登录恢复开关、
@@ -141,6 +141,11 @@ window.__ModuleLoader__.load({
     // 避免深字配深底：bg-base 与 label-primary 是成对的中性色，border 用于区分边界。
     const BORDER_COLOR = 'var(--dsw-alias-border, rgba(128,128,128,.45))';
     const LABEL_COLOR = 'var(--dsw-alias-label-primary, #111)';
+    // 模式切换选中态使用 DSH 的主题强调色。--dsw-alias-brand-primary 在浅/深色下
+    // 是近黑/近白的前景色，不能当高亮底色；平台强调色用这个 accent 变量，
+    // 旧版 DSH 没有该变量时回退为蓝色。
+    const ACCENT_COLOR =
+      'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d6bfe)';
 
     // ------------------------------------------------------------------
     // 设置（localStorage 持久化；读不出/损坏时逐字段回落默认值）
@@ -1416,7 +1421,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function segmentButton(label, active, warn, title, onClick, compact = false) {
+    function segmentButton(label, active, title, onClick, compact = false) {
       return h(
         'button',
         {
@@ -1433,13 +1438,9 @@ window.__ModuleLoader__.load({
             borderRadius: 4,
             cursor: 'pointer',
             whiteSpace: 'nowrap',
-            border: '1px solid ' + (active && !warn ? BORDER_COLOR : 'transparent'),
-            background: active
-              ? warn
-                ? 'var(--dsw-alias-state-warning-strong, #d97706)'
-                : 'var(--dsw-alias-bg-base, #fff)'
-              : 'transparent',
-            color: active && warn ? '#fff' : LABEL_COLOR,
+            border: '1px solid transparent',
+            background: active ? ACCENT_COLOR : 'transparent',
+            color: active ? '#fff' : LABEL_COLOR,
             fontWeight: active ? 600 : 400,
             opacity: active ? 1 : 0.66,
           },
@@ -1691,8 +1692,8 @@ window.__ModuleLoader__.load({
               background: 'transparent',
             },
           },
-          segmentButton('聊天', chat, false, '聊天模式', () => switchMode('chat'), compact),
-          segmentButton('工作', !chat, true, '工作模式会消耗 token', () => switchMode('work'), compact),
+          segmentButton('聊天', chat, '聊天模式', () => switchMode('chat'), compact),
+          segmentButton('工作', !chat, '工作模式会消耗 token', () => switchMode('work'), compact),
         ),
         h(
           'button',
@@ -2210,10 +2211,10 @@ window.__ModuleLoader__.load({
             'div',
             { style: rowStyle },
             h('span', null, '默认启动模式：'),
-            segmentButton('聊天', prefs.defaultMode === 'chat', false, '默认启动进入聊天模式（不消耗 token）', () =>
+            segmentButton('聊天', prefs.defaultMode === 'chat', '默认启动进入聊天模式（不消耗 token）', () =>
               updatePrefs({ defaultMode: 'chat' }),
             ),
-            segmentButton('工作', prefs.defaultMode === 'work', true, '默认启动进入工作模式（会消耗 token）', () =>
+            segmentButton('工作', prefs.defaultMode === 'work', '默认启动进入工作模式（会消耗 token）', () =>
               updatePrefs({ defaultMode: 'work' }),
             ),
           ),
