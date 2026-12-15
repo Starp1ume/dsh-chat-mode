@@ -9,7 +9,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, modeThumbStyle, bringButtonMotionStyle };',
+  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, CHAT_OVERLAY_ROOT_STYLE, modeThumbStyle, bringButtonMotionStyle };',
 );
 
 const SWELL = 'cubic-bezier(0.16, 0.84, 0.24, 1)';
@@ -150,6 +150,21 @@ test('聊天层常驻 DOM，不再用 display:none 直接切换，并挂有潮�
   );
   assert.ok(source.includes("data-chat-tide-wake': '1'"));
   assert.doesNotMatch(source, /display: showChat \? 'block' : 'none'/);
+});
+
+test('覆盖层裁掉退潮后仍伸出右侧的隐藏聊天层，不扩大宿主框架的横向滚动范围', () => {
+  const rootStyle = load().CHAT_OVERLAY_ROOT_STYLE;
+  assert.equal(rootStyle.overflow, 'clip');
+  assert.equal(rootStyle.position, 'absolute');
+  assert.equal(rootStyle.inset, 0);
+  assert.equal(rootStyle.pointerEvents, 'none');
+  assert.equal(rootStyle.zIndex, 30);
+  // 必须由 SpikeRoot 的覆盖层根节点使用；裁剪不能改成可滚动容器，也不能用 opacity:0 隐藏层代替。
+  assert.match(source, /ref: rootRef,\s*style: CHAT_OVERLAY_ROOT_STYLE,/);
+  // 退潮位移保留，裁剪不能靠取消隐藏态位移来实现。
+  const exit = load().chatLayerMotionStyle(false, false);
+  assert.equal(exit.transform, 'translate3d(72px, 0, 0)');
+  assert.equal(exit.visibility, 'hidden');
 });
 
 test('选中胶囊是一整块滑动层，平移带轻微回弹，首帧定位完成前不播放过渡', () => {
