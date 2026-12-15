@@ -115,10 +115,17 @@ window.__ModuleLoader__.load({
     const TIDE_CONTROL_HIDDEN_TRANSFORM = 'translate3d(0, 26px, 0) scale(0.76)';
     const WORK_SURFACE_ATTR = 'data-chat-mode-recede';
     const CHAT_VISIBLE_ATTR = 'data-chat-mode-chat-visible';
+    const DARWIN_PLATFORM_SELECTOR = 'html[data-platform="darwin"]';
+    const NON_DARWIN_PLATFORM_SELECTOR = 'html:not([data-platform="darwin"])';
+    // DSH 的会话正文根节点（只包滚动区与输入区，不含 conversation.header）。
+    const CONVERSATION_CONTENT_SELECTOR = '[data-conversation-content]';
     // 插件存活期间常驻 <head> 的动效样式（不再是只在聊天模式插入）：
     // - 被隐藏的 DSH 左上控件下沉淡出，返回时从下方浮起；
     // - 原生菜单的 left 随 --dsh-windows-menu-start 平滑动；
-    // - 工作主面板在聊天层漫入时轻退、变暗，退潮时归位；
+    // - 非 macOS 的工作主面板在聊天层漫入时轻退、变暗，退潮时归位；
+    // - macOS 的标题栏与插件切换条同在 CenterColumn 内，若整列退隐会把会话标题
+    //   一起左移、变淡，并与 DSH 左上角不随该列移动的原生控件相撞。因此 macOS
+    //   只让会话正文 [data-conversation-content] 退隐，标题栏和切换条保持原位。
     // - 系统启用「减少动态效果」时全部关闭，只做即时切换。
     const DSH_TIDE_CSS = [
       'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"][data-windows-titlebar] { --dsh-windows-menu-start: ' +
@@ -133,18 +140,28 @@ window.__ModuleLoader__.load({
         TIDE_CONTROL_HIDE_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ', transform ' +
         TIDE_CONTROL_HIDE_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', visibility 0s linear ' +
         TIDE_CONTROL_HIDE_TRANSFORM_MS + 'ms !important; }',
-      '[' + WORK_SURFACE_ATTR + '] { transition: transform ' +
+      NON_DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '] { transition: transform ' +
         CHAT_TIDE_EXIT_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', opacity ' +
         CHAT_TIDE_EXIT_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ' !important; }',
-      'html[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] { transform: translate3d(-' +
+      NON_DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] { transform: translate3d(-' +
+        WORK_TIDE_RECEDE + 'px, 0, 0); opacity: 0.82; transition: transform ' +
+        CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', opacity ' +
+        CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ' !important; }',
+      DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR + ' { transition: transform ' +
+        CHAT_TIDE_EXIT_TRANSFORM_MS + 'ms ' + TIDE_EBB_EASE + ', opacity ' +
+        CHAT_TIDE_EXIT_OPACITY_MS + 'ms ' + TIDE_EBB_EASE + ' !important; }',
+      DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR + ' { transform: translate3d(-' +
         WORK_TIDE_RECEDE + 'px, 0, 0); opacity: 0.82; transition: transform ' +
         CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', opacity ' +
         CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ' !important; }',
       '@media (prefers-reduced-motion: reduce) {',
       '  html[data-windows-titlebar] [data-windows-menu], ' + DSH_CONTROL_SELECTOR + ', ' +
         DSH_HIDDEN_CONTROL_SELECTOR + ' { transition: none !important; }',
-      '  [' + WORK_SURFACE_ATTR + '], html[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR +
-        '] { transition: none !important; transform: none !important; opacity: 1 !important; }',
+      '  ' + NON_DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '], ' +
+        NON_DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '], ' +
+        DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR + ', ' +
+        DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR +
+        ' { transition: none !important; transform: none !important; opacity: 1 !important; }',
       '}',
     ].join('\n');
 
@@ -191,17 +208,36 @@ window.__ModuleLoader__.load({
     // 避免深字配深底：bg-base 与 label-primary 是成对的中性色，border 用于区分边界。
     const BORDER_COLOR = 'var(--dsw-alias-border, rgba(128,128,128,.45))';
     const LABEL_COLOR = 'var(--dsw-alias-label-primary, #111)';
-    // 模式切换选中态使用 DSH 的主题强调色。--dsw-alias-brand-primary 在浅/深色下
-    // 是近黑/近白的前景色，不能当高亮底色；平台强调色用这个 accent 变量，
-    // 旧版 DSH 没有该变量时回退为蓝色。
+    // 设置页强调控件与默认滑块蓝色使用 DSH 的主题强调色。--dsw-alias-brand-primary
+    // 在浅/深色下是近黑/近白的前景色，不能当高亮底色；平台强调色用这个 accent
+    // 变量，旧版 DSH 没有该变量时回退为蓝色。用户另选的滑块颜色不改变该变量。
     const ACCENT_COLOR =
       'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d6bfe)';
+
+    // 滑块可选纯色：默认蓝沿用主题强调色，保持现有外观；其余为固定单色。
+    // ink 是压在色块上的文字/勾选颜色，白底等亮色使用深色墨以确保可读。
+    const SLIDER_COLOR_PRESETS = Object.freeze([
+      Object.freeze({ id: 'blue', label: '蓝色', color: ACCENT_COLOR, ink: '#fff' }),
+      Object.freeze({ id: 'red', label: '红色', color: '#dc2626', ink: '#fff' }),
+      Object.freeze({ id: 'orange', label: '橙色', color: '#c2410c', ink: '#fff' }),
+      Object.freeze({ id: 'green', label: '绿色', color: '#15803d', ink: '#fff' }),
+      Object.freeze({ id: 'purple', label: '紫色', color: '#7c3aed', ink: '#fff' }),
+      Object.freeze({ id: 'pink', label: '粉色', color: '#db2777', ink: '#fff' }),
+      Object.freeze({ id: 'white', label: '白色', color: '#ffffff', ink: '#111827' }),
+      Object.freeze({ id: 'black', label: '黑色', color: '#111111', ink: '#fff' }),
+    ]);
+    const DEFAULT_SLIDER_COLOR = 'blue';
+
+    function sliderColorPreset(id = prefs.sliderColor) {
+      return SLIDER_COLOR_PRESETS.find((preset) => preset.id === id) || SLIDER_COLOR_PRESETS[0];
+    }
 
     // ------------------------------------------------------------------
     // 设置（localStorage 持久化；读不出/损坏时逐字段回落默认值）
     // ------------------------------------------------------------------
     const prefs = {
       defaultMode: DEFAULT_MODE, // 'chat' | 'work'：不记住上次模式时的启动模式
+      sliderColor: DEFAULT_SLIDER_COLOR, // 滑块颜色预设 id；旧偏好缺省或未知值时回退蓝色
       webUrl: DEFAULT_WEB_URL, // 网页版地址（https + 无凭据校验后保存）
       webUrlConfirmedHost: null, // 非 deepseek.com 域名：用户二次确认过的 hostname（否则不放行）
       rememberLast: false, // 是否记住上次使用的模式
@@ -268,6 +304,9 @@ window.__ModuleLoader__.load({
       if (parsed.defaultMode === 'chat' || parsed.defaultMode === 'work') {
         prefs.defaultMode = parsed.defaultMode;
       }
+      prefs.sliderColor = SLIDER_COLOR_PRESETS.some((preset) => preset.id === parsed.sliderColor)
+        ? parsed.sliderColor
+        : DEFAULT_SLIDER_COLOR;
       const webUrl = normalizeWebUrl(parsed.webUrl);
       if (webUrl) prefs.webUrl = webUrl;
       const confirmedHost = parsed.webUrlConfirmedHost;
@@ -286,7 +325,16 @@ window.__ModuleLoader__.load({
     }
 
     function savePrefs(patch) {
-      if (patch && typeof patch === 'object') Object.assign(prefs, patch);
+      if (patch && typeof patch === 'object') {
+        const next = { ...patch };
+        if (
+          Object.prototype.hasOwnProperty.call(next, 'sliderColor') &&
+          !SLIDER_COLOR_PRESETS.some((preset) => preset.id === next.sliderColor)
+        ) {
+          next.sliderColor = DEFAULT_SLIDER_COLOR;
+        }
+        Object.assign(prefs, next);
+      }
       try {
         globalThis.localStorage?.setItem(PREF_KEY, JSON.stringify(prefs));
       } catch {
@@ -1498,6 +1546,7 @@ window.__ModuleLoader__.load({
           transform: 'translate3d(0, 0, 0)',
         };
       }
+      const sliderColor = sliderColorPreset();
       return {
         position: 'absolute',
         left: 0,
@@ -1508,9 +1557,10 @@ window.__ModuleLoader__.load({
         opacity: 1,
         pointerEvents: 'none',
         borderRadius: 4,
-        background: ACCENT_COLOR,
+        background: sliderColor.color,
         boxShadow:
-          '0 2px 8px color-mix(in srgb, ' + ACCENT_COLOR +
+          '0 0 0 1px color-mix(in srgb, ' + sliderColor.color + ' 68%, ' + LABEL_COLOR + '), ' +
+          '0 2px 8px color-mix(in srgb, ' + sliderColor.color +
           ' 34%, transparent), inset 0 1px 0 rgba(255,255,255,.16)',
         transform: 'translate3d(' + thumb.x + 'px, ' + thumb.y + 'px, 0)',
         willChange: 'transform',
@@ -1573,6 +1623,7 @@ window.__ModuleLoader__.load({
     }
 
     function sliderSegmentButton(label, active, title, onClick, compact, reducedMotion) {
+      const sliderColor = sliderColorPreset();
       return h(
         'button',
         {
@@ -1594,10 +1645,10 @@ window.__ModuleLoader__.load({
             whiteSpace: 'nowrap',
             border: '1px solid transparent',
             background: 'transparent',
-            color: active ? '#fff' : LABEL_COLOR,
+            color: active ? sliderColor.ink : LABEL_COLOR,
             fontWeight: active ? 600 : 400,
             opacity: active ? 1 : 0.66,
-            transition: reducedMotion
+            transition: reducedMotion || sliderColor.ink !== '#fff'
               ? 'none'
               : 'color ' + MODE_THUMB_LABEL_MS + 'ms ' + TIDE_GLIDE_EASE +
                 ', opacity ' + MODE_THUMB_LABEL_MS + 'ms ' + TIDE_GLIDE_EASE,
@@ -2567,6 +2618,119 @@ window.__ModuleLoader__.load({
         );
       }
 
+      function sliderColorCard() {
+        const current = sliderColorPreset();
+        return h(
+          'section',
+          {
+            'data-slider-color-settings': '1',
+            'aria-labelledby': 'chat-mode-slider-color-title',
+            style: { ...cardStyle, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px 16px' },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 12, flex: '1 1 170px', minWidth: 0 } },
+            h(
+              'div',
+              {
+                'aria-hidden': 'true',
+                'data-slider-color-icon': 'palette',
+                style: {
+                  flex: '0 0 auto',
+                  width: 40,
+                  height: 40,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxSizing: 'border-box',
+                  borderRadius: 12,
+                  border: '1px solid ' + accentLine,
+                  background: accentSoft,
+                  color: ACCENT_COLOR,
+                },
+              },
+              h(
+                'svg',
+                {
+                  viewBox: '0 0 24 24',
+                  width: 22,
+                  height: 22,
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 1.8,
+                  strokeLinecap: 'round',
+                  strokeLinejoin: 'round',
+                  focusable: 'false',
+                },
+                h('path', {
+                  d: 'M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z',
+                }),
+                h('circle', { cx: 13.5, cy: 6.5, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+                h('circle', { cx: 17.5, cy: 10.5, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+                h('circle', { cx: 8.5, cy: 7.5, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+                h('circle', { cx: 6.5, cy: 12.5, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+              ),
+            ),
+            h(
+              'div',
+              { style: { minWidth: 0 } },
+              h('div', { id: 'chat-mode-slider-color-title', style: { fontSize: 13.5, fontWeight: 600, letterSpacing: '.01em' } }, '滑块颜色'),
+              h('div', { style: { ...hintText, marginTop: 2 } }, '当前：' + current.label + (current.id === DEFAULT_SLIDER_COLOR ? '（默认）' : '')),
+            ),
+          ),
+          h(
+            'div',
+            {
+              role: 'group',
+              'aria-label': '滑块颜色',
+              'data-slider-color-options': '1',
+              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginLeft: 'auto' },
+            },
+            SLIDER_COLOR_PRESETS.map((preset) => {
+              const selected = preset.id === current.id;
+              const label = preset.label + (preset.id === DEFAULT_SLIDER_COLOR ? '（默认）' : '');
+              return h(
+                'button',
+                {
+                  key: preset.id,
+                  type: 'button',
+                  title: label,
+                  'aria-label': label,
+                  'aria-pressed': selected,
+                  'data-slider-color-option': preset.id,
+                  onClick: () => updatePrefs({ sliderColor: preset.id }),
+                  style: {
+                    appearance: 'none',
+                    position: 'relative',
+                    width: 30,
+                    height: 30,
+                    padding: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxSizing: 'border-box',
+                    borderRadius: '50%',
+                    border: '1px solid color-mix(in srgb, ' + LABEL_COLOR + ' 24%, transparent)',
+                    background: preset.color,
+                    color: preset.ink,
+                    font: 'inherit',
+                    fontSize: 15,
+                    fontWeight: 700,
+                    lineHeight: 1,
+                    cursor: 'pointer',
+                    boxShadow: selected
+                      ? '0 0 0 2px ' + settingsSurface + ', 0 0 0 3.5px color-mix(in srgb, ' + LABEL_COLOR + ' 72%, transparent), 0 2px 6px color-mix(in srgb, ' + preset.color + ' 30%, transparent)'
+                      : '0 1px 2px rgba(0,0,0,.12)',
+                    transition: 'box-shadow 160ms ease, transform 160ms ease',
+                  },
+                },
+                selected ? h('span', { 'aria-hidden': 'true', style: { transform: 'translateY(-.5px)' } }, '✓') : null,
+              );
+            }),
+          ),
+        );
+      }
+
       function settingSwitch(label, description, checked, onChange) {
         return h(
           'div',
@@ -2709,8 +2873,9 @@ window.__ModuleLoader__.load({
           'div',
           { style: { padding: '2px 0 16px' } },
           h('div', { style: { fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.35 } }, '聊天模式'),
-          h('div', { style: { ...hintText, fontSize: 12.5, marginTop: 4 } }, '选择默认打开方式，管理网页入口、带入模板与登录恢复。'),
+          h('div', { style: { ...hintText, fontSize: 12.5, marginTop: 4 } }, '选择默认打开方式，调整滑块配色，管理网页入口、带入模板与登录恢复。'),
         ),
+        sliderColorCard(),
         renderSection(
           '启动偏好',
           null,

@@ -106,6 +106,43 @@ test('菜单、切换控件、左上角开关与工作主区同步过渡', () =>
   assert.ok(css.includes('transform: none !important; opacity: 1 !important;'));
 });
 
+test('macOS 只让会话正文退隐，不移动或减淡含切换条的标题栏', () => {
+  const css = load().DSH_TIDE_CSS;
+  const normalRules = css.slice(0, css.indexOf('@media')).split('\n').filter(Boolean);
+  const surfaceRules = normalRules.filter(rule => rule.includes('[data-chat-mode-recede]'));
+  assert.equal(surfaceRules.length, 4);
+
+  const [desktopExit, desktopEnter, macExit, macEnter] = surfaceRules;
+  assert.ok(desktopExit.startsWith('html:not([data-platform="darwin"]) [data-chat-mode-recede] {'));
+  assert.ok(desktopEnter.startsWith(
+    'html:not([data-platform="darwin"])[data-chat-mode-chat-visible="1"] [data-chat-mode-recede] {',
+  ));
+  assert.ok(macExit.startsWith(
+    'html[data-platform="darwin"] [data-chat-mode-recede] [data-conversation-content] {',
+  ));
+  assert.ok(macEnter.startsWith(
+    'html[data-platform="darwin"][data-chat-mode-chat-visible="1"] [data-chat-mode-recede] [data-conversation-content] {',
+  ));
+
+  assert.ok(desktopExit.endsWith(`transform 420ms ${EBB}, opacity 320ms ${EBB} !important; }`));
+  assert.ok(macExit.endsWith(`transform 420ms ${EBB}, opacity 320ms ${EBB} !important; }`));
+  const enterStyle =
+    `transform: translate3d(-16px, 0, 0); opacity: 0.82; transition: transform 560ms ${SWELL}, opacity 300ms ${SWELL} !important; }`;
+  assert.ok(desktopEnter.endsWith(enterStyle));
+  assert.ok(macEnter.endsWith(enterStyle));
+
+  const reduced = css.slice(css.indexOf('@media'));
+  assert.ok(reduced.includes(
+    'html[data-platform="darwin"] [data-chat-mode-recede] [data-conversation-content], ' +
+      'html[data-platform="darwin"][data-chat-mode-chat-visible="1"] [data-chat-mode-recede] [data-conversation-content] ' +
+      '{ transition: none !important; transform: none !important; opacity: 1 !important; }',
+  ));
+  assert.ok(reduced.includes(
+    'html:not([data-platform="darwin"]) [data-chat-mode-recede], ' +
+      'html:not([data-platform="darwin"])[data-chat-mode-chat-visible="1"] [data-chat-mode-recede]',
+  ));
+});
+
 test('聊天层常驻 DOM，不再用 display:none 直接切换，并挂有潮光层', () => {
   assert.match(
     source,
