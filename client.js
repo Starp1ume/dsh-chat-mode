@@ -1471,35 +1471,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function segmentButton(label, active, title, onClick, compact = false) {
-      return h(
-        'button',
-        {
-          type: 'button',
-          title,
-          onClick,
-          ref: noDrag,
-          style: {
-            font: 'inherit',
-            fontSize: 12,
-            lineHeight: compact ? '16px' : '18px',
-            height: compact ? 18 : 22,
-            padding: compact ? '0 8px' : '0 9px',
-            borderRadius: 4,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            border: '1px solid transparent',
-            background: active ? ACCENT_COLOR : 'transparent',
-            color: active ? '#fff' : LABEL_COLOR,
-            fontWeight: active ? 600 : 400,
-            opacity: active ? 1 : 0.66,
-            transition: 'background-color 180ms ease, color 180ms ease, opacity 180ms ease',
-          },
-        },
-        label,
-      );
-    }
-
     // 标题栏「聊天 / 工作」使用真正的滑动胶囊：两个标签保持透明，由同一个指示层在两段之间平移。
     // 稍微回弹的潮汐缓动 + 随宽度变化，滑动时像一滴水被推向另一侧，而不是底色瞬切。
     const MODE_CONTROL_GAP = 6;
@@ -2032,30 +2003,6 @@ window.__ModuleLoader__.load({
           },
         },
         h(ModeSlider, { chat, compact }),
-        h(
-          'button',
-          {
-            type: 'button',
-            ref: noDrag,
-            title: state.diagOpen ? '隐藏诊断面板' : '显示诊断面板',
-            onClick: toggleDiag,
-            style: {
-              font: 'inherit',
-              fontSize: 11,
-              lineHeight: '16px',
-              height: compact ? 18 : 22,
-              padding: compact ? '0 6px' : '0 7px',
-              borderRadius: 4,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              border: '1px solid ' + BORDER_COLOR,
-              background: 'transparent',
-              color: LABEL_COLOR,
-              opacity: state.diagOpen ? 1 : 0.72,
-            },
-          },
-          '诊断',
-        ),
         // 「带入工作模式」：按钮常驻，在聊天模式以潮水展开的方式出现；离开时收拢淡出。
         // 这样既能过渡，又不会在切换瞬间增加/删除 flex 子项导致整排控件跳动。
         h(
@@ -2117,7 +2064,7 @@ window.__ModuleLoader__.load({
           setProbeText('(读取失败)');
         }
       }, [state.diagOpen]);
-      // 默认隐藏：只由标题栏「诊断」开关切换显示/隐藏
+      // 入口在「设置 → 聊天模式 → 诊断与排障」。收起后保留开关偏好；面板内也提供明确的「关闭」按钮。
       if (!state.diagOpen) return null;
       const rows = [];
 
@@ -2132,11 +2079,7 @@ window.__ModuleLoader__.load({
               ? '不可用（没有 dshDesktop.browser）'
               : '未检测'),
       );
-      rows.push(
-        '阶段: ' +
-          state.phase +
-          (state.error ? '  错误: ' + state.error : ''),
-      );
+      rows.push('阶段: ' + state.phase + (state.error ? '  错误: ' + state.error : ''));
       rows.push('lease: ' + state.lease + '   partition: ' + state.partition);
       rows.push('目标网址: ' + currentChatUrl() + '（只在首次 dom-ready 后 loadURL 一次）');
       rows.push(
@@ -2186,9 +2129,7 @@ window.__ModuleLoader__.load({
         const g = state.geometry;
         rows.push(
           '几何: layer=' +
-            (g.layer
-              ? g.layer.x + ',' + g.layer.y + ' ' + g.layer.w + 'x' + g.layer.h
-              : 'n/a') +
+            (g.layer ? g.layer.x + ',' + g.layer.y + ' ' + g.layer.w + 'x' + g.layer.h : 'n/a') +
             ' | viewport=' +
             g.viewport.w +
             'x' +
@@ -2202,28 +2143,23 @@ window.__ModuleLoader__.load({
         );
       }
 
+      const actionRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 6, marginBottom: 6 };
       return h(
         'div',
         {
           ref: panelRef,
+          'data-diagnostics-panel': '1',
           style: {
-            position: 'fixed',
-            top: 'calc(var(--dsh-windows-titlebar-height, ' + TITLEBAR_HEIGHT_FALLBACK + 'px) + 8px)',
-            right: 16,
-            zIndex: 40,
-            pointerEvents: 'auto',
-            // 宽度自适应视口，避免窄窗口被横向裁切
-            width: 'min(560px, calc(100vw - 32px))',
+            marginTop: 12,
+            width: '100%',
             boxSizing: 'border-box',
-            maxHeight: '60vh',
+            maxHeight: 440,
             overflowY: 'auto',
             overflowX: 'hidden',
-            padding: '8px 10px',
+            padding: '12px 14px',
             borderRadius: 10,
-            // 颜色用深浅主题都读得清的备用色；变量存在时会覆盖（仅视觉，不参与逻辑）
-            background: 'var(--dsw-alias-bg-base, #fff)',
-            border: '1px solid ' + BORDER_COLOR,
-            boxShadow: '0 8px 24px rgba(0,0,0,.18)',
+            background: 'color-mix(in srgb, ' + LABEL_COLOR + ' 4.5%, transparent)',
+            border: '1px solid color-mix(in srgb, ' + LABEL_COLOR + ' 14%, transparent)',
             color: LABEL_COLOR,
             fontFamily: 'ui-monospace, Consolas, monospace',
             fontSize: 11,
@@ -2233,17 +2169,44 @@ window.__ModuleLoader__.load({
         },
         h(
           'div',
-          {
-            style: {
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 6,
-              rowGap: 6,
-              marginBottom: 6,
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 } },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            h('strong', { style: { fontFamily: 'system-ui, sans-serif', fontSize: 12.5, fontWeight: 650 } }, '诊断面板'),
+            h(
+              'span',
+              { style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: 'var(--dsw-alias-state-success-primary, #1a7f37)' } },
+              h('span', { 'aria-hidden': 'true', style: { width: 6, height: 6, borderRadius: '50%', background: 'currentColor' } }),
+              '实时状态',
+            ),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              title: '关闭诊断面板',
+              onClick: toggleDiag,
+              style: {
+                font: 'inherit',
+                fontFamily: 'system-ui, sans-serif',
+                fontSize: 11.5,
+                fontWeight: 500,
+                height: 26,
+                padding: '0 10px',
+                borderRadius: 7,
+                cursor: 'pointer',
+                border: '1px solid ' + BORDER_COLOR,
+                background: 'transparent',
+                color: LABEL_COLOR,
+              },
             },
-          },
-          h('strong', { style: { fontSize: 12, marginRight: 4 } }, '诊断'),
+            '关闭',
+          ),
+        ),
+        h(
+          'div',
+          { style: actionRow },
           button('覆盖检查(3s)', startInspect),
           button('刷新几何', refreshGeometry),
           button('重置计数', resetCounters),
@@ -2253,16 +2216,7 @@ window.__ModuleLoader__.load({
         // 登录恢复：自动保存之外，仍提供立即保存与关闭并清除入口。
         h(
           'div',
-          {
-            style: {
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 6,
-              rowGap: 6,
-              marginBottom: 6,
-            },
-          },
+          { style: actionRow },
           h('span', { style: { opacity: 0.8 } }, '登录恢复：'),
           button('立即保存登录', saveLogin),
           state.login.saved ? button('关闭并清除登录', clearSavedLogin) : null,
@@ -2283,34 +2237,36 @@ window.__ModuleLoader__.load({
             rows.join('\n'),
           ),
           h(
-            'div',
-            {
-              style: {
-                marginTop: 6,
-                opacity: 0.85,
-                borderTop: '1px dashed ' + BORDER_COLOR,
-                paddingTop: 6,
-              },
-            },
-            '保活判断：切到「工作」再切回「聊天」后，首次加载完成后计数应保持不变（通常是 2：about:blank 占位 + 目标页），start 计数不增加；' +
-              '页面里已输入的文字应仍在（请目视确认，本插件不读取页面内容）。\n' +
-              '覆盖判断：点「覆盖检查(3s)」，聊天层变半透明，若能看到侧栏/标题栏/输入框说明未覆盖；' +
-              '看不到则说明被覆盖（这正是聊天模式想要的效果）。\n' +
-              '网络声明：本插件代码无 fetch / XHR / WebSocket / sendBeacon / window.open；' +
-              'executeJavaScript 只用于登录恢复（固定脚本，token 仅作数据传入）与「带入工作」' +
-              '读取 window.getSelection().toString()（用户点击、官方 origin 完全相等时，固定脚本）。\n' +
-              '存储声明：只写插件自己的 localStorage 两个键——dsh-chat-mode:prefs:v1（设置/模式偏好/' +
-              '带入模板）与 dsh-chat-mode:login:v1（仅 userToken 一项，明文，默认开启，可关闭）；' +
-              '不读取 document.cookie、其它 localStorage 项、IndexedDB 或页面内容；' +
-              '读到的选中文字只放内存，用完即清，不写任何存储。\n' +
-              '带入工作模式：只调用 inputActions.captureInsertion + insertText 在光标处插入' +
-              '（模板 + 选中文字），不覆盖输入框已有内容、绝不自动发送；没有可用会话时暂存为' +
-              '内存中的待带入草稿（最多 10 分钟），由工作模式顶部提示条自动/手动填入；' +
-              '不读取聊天记录或输入框已有内容；内容不保存、不上报。\n' +
-              '登录恢复：默认开启，在官方聊天页加载完成或主框架站内跳转时自动保存 userToken；手动按钮可立即保存；' +
-              '关闭或清除后停止保存；' +
-              '恢复只在首次加载后尝试一次，失败自动清除副本并静默回到正常登录页，不弹错；' +
-              '用户主动退出后本次运行不再自动恢复。',
+            'details',
+            { style: { marginTop: 8, paddingTop: 8, borderTop: '1px dashed ' + BORDER_COLOR } },
+            h(
+              'summary',
+              { style: { cursor: 'pointer', userSelect: 'none', fontWeight: 600, opacity: 0.82 } },
+              '判读说明与隐私声明',
+            ),
+            h(
+              'div',
+              { style: { marginTop: 7, opacity: 0.85, whiteSpace: 'pre-wrap', lineHeight: 1.65 } },
+              '保活判断：切到「工作」再切回「聊天」后，首次加载完成后计数应保持不变（通常是 2：about:blank 占位 + 目标页），start 计数不增加；' +
+                '页面里已输入的文字应仍在（请目视确认，本插件不读取页面内容）。\n' +
+                '覆盖判断：点「覆盖检查(3s)」，聊天层变半透明，若能看到侧栏/标题栏/输入框说明未覆盖；' +
+                '看不到则说明被覆盖（这正是聊天模式想要的效果）。\n' +
+                '网络声明：本插件代码无 fetch / XHR / WebSocket / sendBeacon / window.open；' +
+                'executeJavaScript 只用于登录恢复（固定脚本，token 仅作数据传入）与「带入工作」' +
+                '读取 window.getSelection().toString()（用户点击、官方 origin 完全相等时，固定脚本）。\n' +
+                '存储声明：只写插件自己的 localStorage 两个键——dsh-chat-mode:prefs:v1（设置/模式偏好/' +
+                '带入模板）与 dsh-chat-mode:login:v1（仅 userToken 一项，明文，默认开启，可关闭）；' +
+                '不读取 document.cookie、其它 localStorage 项、IndexedDB 或页面内容；' +
+                '读到的选中文字只放内存，用完即清，不写任何存储。\n' +
+                '带入工作模式：只调用 inputActions.captureInsertion + insertText 在光标处插入' +
+                '（模板 + 选中文字），不覆盖输入框已有内容、绝不自动发送；没有可用会话时暂存为' +
+                '内存中的待带入草稿（最多 10 分钟），由工作模式顶部提示条自动/手动填入；' +
+                '不读取聊天记录或输入框已有内容；内容不保存、不上报。\n' +
+                '登录恢复：默认开启，在官方聊天页加载完成或主框架站内跳转时自动保存 userToken；手动按钮可立即保存；' +
+                '关闭或清除后停止保存；' +
+                '恢复只在首次加载后尝试一次，失败自动清除副本并静默回到正常登录页，不弹错；' +
+                '用户主动退出后本次运行不再自动恢复。',
+            ),
           ),
         ),
       );
@@ -2456,14 +2412,223 @@ window.__ModuleLoader__.load({
       const [urlConfirmHost, setUrlConfirmHost] = React.useState('');
       const [templateDraft, setTemplateDraft] = React.useState(prefs.bringTemplate);
       const [templateNotice, setTemplateNotice] = React.useState('');
-      const sectionStyle = { marginBottom: 14 };
-      const titleStyle = { fontWeight: 600, fontSize: 13, marginBottom: 6 };
-      const hintStyle = { fontSize: 12, opacity: 0.78, marginTop: 4, lineHeight: 1.6 };
-      const rowStyle = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
+
+      // 设置页视觉层级：浅描边卡片 + 少量主题强调色，正文使用低对比次级文字；复杂说明收进原生 details。
+      const muted = 'color-mix(in srgb, ' + LABEL_COLOR + ' 64%, transparent)';
+      // DSH 设置面板 / 原生卡片的表面色：浅色为纯白，深色为与弹窗一致的 #2c2c2e。
+      // 不使用 bg-base：它在深色下是更暗的画布色（#151517），会让卡片像一块黑斑。
+      const settingsSurface = 'var(--dsw-alias-bg-layer-2, #fff)';
+      const cardBorder = 'color-mix(in srgb, ' + LABEL_COLOR + ' 13%, transparent)';
+      const divider = 'color-mix(in srgb, ' + LABEL_COLOR + ' 10%, transparent)';
+      const accentSoft = 'color-mix(in srgb, ' + ACCENT_COLOR + ' 10%, transparent)';
+      const accentLine = 'color-mix(in srgb, ' + ACCENT_COLOR + ' 36%, transparent)';
+      const dangerColor = 'var(--dsw-alias-state-error-primary, #c2410c)';
+      const successColor = 'var(--dsw-alias-state-success-primary, #1a7f37)';
+      const warningColor = 'var(--dsw-alias-state-warn-primary, #b45309)';
+      const cardStyle = {
+        marginBottom: 12,
+        padding: '15px 16px',
+        borderRadius: 14,
+        border: '1px solid ' + cardBorder,
+        background: settingsSurface,
+        boxSizing: 'border-box',
+      };
+      const actionRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
+      const bodyText = { fontSize: 12.5, lineHeight: 1.6 };
+      const hintText = { fontSize: 11.5, lineHeight: 1.55, color: muted };
+      const inputStyle = {
+        width: '100%',
+        boxSizing: 'border-box',
+        font: 'inherit',
+        fontSize: 13,
+        lineHeight: '20px',
+        padding: '8px 10px',
+        borderRadius: 9,
+        border: '1px solid ' + cardBorder,
+        background: settingsSurface,
+        color: 'inherit',
+      };
 
       function updatePrefs(patch) {
         savePrefs(patch);
         notify();
+      }
+
+      function actionButton(label, onClick, options = {}) {
+        const primary = options.kind === 'primary';
+        const danger = options.kind === 'danger';
+        return h(
+          'button',
+          {
+            type: 'button',
+            title: options.title || label,
+            onClick,
+            style: {
+              font: 'inherit',
+              fontSize: 12,
+              fontWeight: primary ? 600 : 500,
+              height: 30,
+              lineHeight: '18px',
+              padding: '0 12px',
+              borderRadius: 8,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              border: '1px solid ' + (primary ? 'transparent' : danger ? 'color-mix(in srgb, ' + dangerColor + ' 38%, transparent)' : cardBorder),
+              background: primary ? ACCENT_COLOR : danger ? 'color-mix(in srgb, ' + dangerColor + ' 7%, transparent)' : 'transparent',
+              color: primary ? '#fff' : danger ? dangerColor : LABEL_COLOR,
+              boxShadow: primary ? '0 2px 8px color-mix(in srgb, ' + ACCENT_COLOR + ' 24%, transparent)' : 'none',
+              transition: 'background-color 160ms ease, border-color 160ms ease, opacity 160ms ease',
+            },
+          },
+          label,
+        );
+      }
+
+      function noticeBox(kind, text) {
+        const color = kind === 'error' ? dangerColor : kind === 'warning' ? warningColor : successColor;
+        return h(
+          'div',
+          {
+            role: kind === 'success' ? 'status' : 'alert',
+            style: {
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 8,
+              marginTop: 10,
+              padding: '8px 10px',
+              borderRadius: 8,
+              fontSize: 12,
+              lineHeight: 1.55,
+              color,
+              background: 'color-mix(in srgb, ' + color + ' 8%, transparent)',
+              border: '1px solid color-mix(in srgb, ' + color + ' 24%, transparent)',
+            },
+          },
+          h('span', { 'aria-hidden': 'true', style: { flex: '0 0 auto', width: 6, height: 6, marginTop: 6, borderRadius: '50%', background: 'currentColor' } }),
+          h('span', null, text),
+        );
+      }
+
+      function renderSection(title, description, badge, children) {
+        return h(
+          'section',
+          { style: cardStyle },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: description ? 4 : 11 } },
+            h('span', { 'aria-hidden': 'true', style: { width: 3, height: 14, borderRadius: 2, background: ACCENT_COLOR, flex: '0 0 auto' } }),
+            h('span', { style: { fontSize: 13.5, fontWeight: 600, letterSpacing: '.01em' } }, title),
+            badge ? h('span', { style: { fontSize: 10.5, fontWeight: 600, lineHeight: '17px', padding: '0 7px', borderRadius: 999, color: ACCENT_COLOR, background: accentSoft, border: '1px solid ' + accentLine } }, badge) : null,
+          ),
+          description ? h('div', { style: { ...hintText, marginBottom: 12 } }, description) : null,
+          children,
+        );
+      }
+
+      function choiceCard(mode, label, detail) {
+        const selected = prefs.defaultMode === mode;
+        return h(
+          'button',
+          {
+            type: 'button',
+            'aria-pressed': selected,
+            title: label + '：' + detail,
+            onClick: () => updatePrefs({ defaultMode: mode }),
+            style: {
+              flex: '1 1 180px',
+              minWidth: 160,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-start',
+              gap: 3,
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: '1px solid ' + (selected ? ACCENT_COLOR : cardBorder),
+              background: selected ? accentSoft : settingsSurface,
+              boxShadow: selected ? '0 2px 10px color-mix(in srgb, ' + ACCENT_COLOR + ' 20%, transparent)' : 'none',
+              color: 'inherit',
+              font: 'inherit',
+              textAlign: 'left',
+              cursor: 'pointer',
+              transition: 'border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease',
+            },
+          },
+          h(
+            'span',
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%', fontSize: 13, fontWeight: 600 } },
+            h('span', null, label),
+            h(
+              'span',
+              { 'aria-hidden': 'true', style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 999, boxSizing: 'border-box', border: selected ? '1px solid ' + ACCENT_COLOR : '1px solid ' + cardBorder, background: selected ? ACCENT_COLOR : 'transparent', color: '#fff', fontSize: 10, fontWeight: 700, lineHeight: 1 } },
+              selected ? '✓' : '',
+            ),
+          ),
+          h('span', { style: { fontSize: 11.5, lineHeight: 1.5, color: muted } }, detail),
+        );
+      }
+
+      function settingSwitch(label, description, checked, onChange) {
+        return h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 18 } },
+          h(
+            'div',
+            { style: { minWidth: 0 } },
+            h('div', { style: { fontSize: 12.5, fontWeight: 500, lineHeight: 1.45 } }, label),
+            description ? h('div', { style: { ...hintText, marginTop: 2 } }, description) : null,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': checked,
+              'aria-label': label,
+              title: label,
+              onClick: () => onChange(!checked),
+              style: {
+                flex: '0 0 auto',
+                position: 'relative',
+                width: 38,
+                height: 22,
+                padding: 0,
+                border: '1px solid transparent',
+                borderRadius: 999,
+                cursor: 'pointer',
+                background: checked ? ACCENT_COLOR : 'color-mix(in srgb, ' + LABEL_COLOR + ' 20%, transparent)',
+                transition: 'background-color 180ms ease',
+              },
+            },
+            h('span', {
+              'aria-hidden': 'true',
+              style: {
+                position: 'absolute',
+                top: 2,
+                left: 2,
+                width: 16,
+                height: 16,
+                borderRadius: '50%',
+                background: '#fff',
+                boxShadow: '0 1px 3px rgba(0,0,0,.25)',
+                transform: checked ? 'translate3d(16px, 0, 0)' : 'translate3d(0, 0, 0)',
+                transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              },
+            }),
+          ),
+        );
+      }
+
+      function helpDetails(summary, lines) {
+        return h(
+          'details',
+          { style: { marginTop: 12, fontSize: 11.5, lineHeight: 1.65, color: muted } },
+          h('summary', { style: { cursor: 'pointer', userSelect: 'none', color: LABEL_COLOR, opacity: 0.72, fontWeight: 500 } }, summary),
+          h(
+            'ul',
+            { style: { margin: '7px 0 0', paddingLeft: 18 } },
+            lines.map((line, index) => h('li', { key: 'line-' + index, style: { marginTop: index ? 3 : 0 } }, line)),
+          ),
+        );
       }
 
       function applyUrlValue(value, host) {
@@ -2539,172 +2704,180 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: { padding: '4px 0 8px', color: LABEL_COLOR, fontSize: 13, lineHeight: 1.65 } },
-        h('div', { style: titleStyle }, '聊天模式'),
+        { 'data-chat-settings-page': '1', style: { padding: '4px 0 14px', color: LABEL_COLOR, fontSize: 13, lineHeight: 1.65 } },
         h(
           'div',
-          { style: { ...hintStyle, marginBottom: 10 } },
-          '聊天模式内嵌 DeepSeek 官方网页版，不消耗 API token；工作模式是 DSH 原有 Agent 界面，会消耗 token。',
+          { style: { padding: '2px 0 16px' } },
+          h('div', { style: { fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.35 } }, '聊天模式'),
+          h('div', { style: { ...hintText, fontSize: 12.5, marginTop: 4 } }, '选择默认打开方式，管理网页入口、带入模板与登录恢复。'),
         ),
-        h(
-          'div',
-          { style: sectionStyle },
-          h('div', { style: titleStyle }, '启动行为'),
-          h(
-            'div',
-            { style: rowStyle },
-            h('span', null, '默认启动模式：'),
-            segmentButton('聊天', prefs.defaultMode === 'chat', '默认启动进入聊天模式（不消耗 token）', () =>
-              updatePrefs({ defaultMode: 'chat' }),
+        renderSection(
+          '启动偏好',
+          null,
+          null,
+          [
+            h('div', { key: 'lead', style: { ...hintText, marginBottom: 10 } }, '每次打开 DSH 时，默认先看到哪个界面？'),
+            h(
+              'div',
+              { key: 'choices', style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+              choiceCard('chat', '聊天', '打开即用 DeepSeek 网页版，不消耗 API token。'),
+              choiceCard('work', '工作', '打开即用 DSH 原生 Agent，会消耗 token。'),
             ),
-            segmentButton('工作', prefs.defaultMode === 'work', '默认启动进入工作模式（会消耗 token）', () =>
-              updatePrefs({ defaultMode: 'work' }),
+            h('div', { key: 'divider', style: { height: 1, background: divider, margin: '14px 0' } }),
+            h(
+              'div',
+              { key: 'remember' },
+              settingSwitch('记住上次使用的模式', '关闭时每次使用默认模式；开启后恢复上次离开时的模式。', prefs.rememberLast, (checked) =>
+                updatePrefs({ rememberLast: checked }),
+              ),
             ),
-          ),
-          h(
-            'div',
-            { style: { ...rowStyle, marginTop: 8 } },
-            checkbox('记住上次使用的模式', prefs.rememberLast, (checked) =>
-              updatePrefs({ rememberLast: checked }),
-            ),
-          ),
-          h(
-            'div',
-            { style: hintStyle },
-            '未开启「记住上次」时，每次启动都进入默认模式；开启后进入上次退出时的模式。',
-          ),
+          ],
         ),
-        h(
-          'div',
-          { style: sectionStyle },
-          h('div', { style: titleStyle }, '网页版地址'),
-          h(
-            'div',
-            { style: rowStyle },
+        renderSection(
+          '网页入口',
+          '聊天模式加载的网页地址。',
+          'HTTPS',
+          [
             h('input', {
+              key: 'url',
               type: 'text',
               value: urlDraft,
               spellCheck: false,
+              'aria-label': '聊天网页地址',
               onChange: (event) => {
                 setUrlDraft(event.target.value);
                 setUrlError('');
                 setUrlWarning('');
                 setUrlConfirmHost('');
               },
-              style: {
-                flex: '1 1 260px',
-                minWidth: 180,
-                font: 'inherit',
-                fontSize: 13,
-                padding: '6px 8px',
-                borderRadius: 6,
-                border: '1px solid ' + BORDER_COLOR,
-                background: 'transparent',
-                color: 'inherit',
-              },
+              style: inputStyle,
             }),
-            button('保存', applyUrl, { active: true }),
-            urlWarning ? button('确认使用该地址', confirmUrl, { active: true }) : null,
-            button('恢复默认', resetUrl),
-          ),
-          urlError ? h('div', { style: { ...hintStyle, color: '#c2410c' } }, urlError) : null,
-          urlWarning ? h('div', { style: { ...hintStyle, color: '#b45309' } }, urlWarning) : null,
-          urlNotice ? h('div', { style: hintStyle }, urlNotice) : null,
-          h(
-            'div',
-            { style: hintStyle },
-            '只接受 https 地址；deepseek.com 及其子域直接保存，其他域名需二次确认；带用户名/密码的地址会被拒绝。默认 https://chat.deepseek.com/。',
-          ),
-        ),
-        h(
-          'div',
-          { style: { ...sectionStyle, borderTop: '1px solid ' + BORDER_COLOR, paddingTop: 12 } },
-          h('div', { style: titleStyle }, '带入工作'),
-          h(
-            'div',
-            { style: { ...hintStyle, marginBottom: 6 } },
-            '在聊天网页里选中文字后点标题栏「带入工作」：把下面模板 + 选中文字填入工作模式输入框（只填入、不自动发送）。没有选中文字时会打开原来的粘贴对话框。',
-          ),
-          h('textarea', {
-            value: templateDraft,
-            rows: 3,
-            spellCheck: false,
-            onChange: (event) => {
-              setTemplateDraft(event.target.value);
-              setTemplateNotice('');
-            },
-            style: {
-              width: '100%',
-              boxSizing: 'border-box',
-              resize: 'vertical',
-              minHeight: 64,
-              font: 'inherit',
-              fontSize: 12,
-              lineHeight: 1.6,
-              padding: '8px',
-              borderRadius: 6,
-              border: '1px solid ' + BORDER_COLOR,
-              background: 'transparent',
-              color: 'inherit',
-            },
-          }),
-          h(
-            'div',
-            { style: { ...rowStyle, marginTop: 8 } },
-            button(
-              '保存模板',
-              () => {
-                updatePrefs({ bringTemplate: String(templateDraft || '').slice(0, 4000) });
-                setTemplateDraft(prefs.bringTemplate);
-                setTemplateNotice('已保存，下次点「带入工作」生效。');
-              },
-              { active: true },
+            h(
+              'div',
+              { key: 'actions', style: { ...actionRow, marginTop: 10 } },
+              actionButton('保存', applyUrl, { kind: 'primary' }),
+              urlWarning ? actionButton('确认使用该地址', confirmUrl, { kind: 'primary' }) : null,
+              actionButton('恢复默认', resetUrl),
             ),
-            button('恢复默认模板', () => {
-              updatePrefs({ bringTemplate: DEFAULT_BRING_TEMPLATE });
-              setTemplateDraft(DEFAULT_BRING_TEMPLATE);
-              setTemplateNotice('已恢复默认模板。');
-            }),
-          ),
-          templateNotice ? h('div', { style: hintStyle }, templateNotice) : null,
-          h(
-            'div',
-            { style: hintStyle },
-            '模板与本页其它设置存在同一个插件 localStorage 键中，不会上传。选中文字超过 ' +
-              BRING_SELECTION_MAX_CHARS +
-              ' 字会截断并提示；读到的选中文字只放内存，不写存储，填入后不自动发送。',
-          ),
+            urlError ? h('div', { key: 'url-error' }, noticeBox('error', urlError)) : null,
+            urlWarning ? h('div', { key: 'url-warning' }, noticeBox('warning', urlWarning)) : null,
+            urlNotice ? h('div', { key: 'url-notice' }, noticeBox('success', urlNotice)) : null,
+            h('div', { key: 'help' }, helpDetails('地址规则', [
+              '只接受不带用户名和密码的 HTTPS 地址。',
+              'deepseek.com 及其子域名直接保存；其他域名需要二次确认。',
+              '默认地址为 https://chat.deepseek.com/；已打开的聊天页在重建 WebView 后使用新地址。',
+            ])),
+          ],
         ),
-        h(
-          'div',
-          { style: { ...sectionStyle, borderTop: '1px solid ' + BORDER_COLOR, paddingTop: 12 } },
-          h('div', { style: titleStyle }, '登录恢复（可选）'),
-          h(
-            'div',
-            { style: rowStyle },
-            checkbox('自动记住登录（只保存 userToken 一项）', prefs.rememberLogin, (checked) => {
-              if (checked) {
-                updatePrefs({ rememberLogin: true });
-                autoSaveLogin(element);
-              } else {
-                clearSavedLogin();
-              }
+        renderSection(
+          '带入工作',
+          '在聊天页选中文字，点标题栏「带入工作」，会把「模板 + 选中文字」填入工作输入框。',
+          '只填不发',
+          [
+            h('textarea', {
+              key: 'template',
+              value: templateDraft,
+              rows: 3,
+              spellCheck: false,
+              'aria-label': '带入工作模板',
+              onChange: (event) => {
+                setTemplateDraft(event.target.value);
+                setTemplateNotice('');
+              },
+              style: {
+                ...inputStyle,
+                resize: 'vertical',
+                minHeight: 74,
+                fontSize: 12.5,
+                lineHeight: 1.65,
+                padding: '9px 10px',
+              },
             }),
-          ),
-          h(
-            'div',
-            { style: { ...rowStyle, marginTop: 8 } },
-            h('span', null, '状态：' + loginLabel),
-            button('立即保存登录', saveLogin),
-            state.login.saved ? button('关闭并清除登录', clearSavedLogin) : null,
-          ),
-          h(
-            'div',
-            { style: { ...hintStyle, marginTop: 8 } },
-            '说明：默认开启，登录成功后自动保存，无需手动点保存；已有的关闭设置会保留。仅对官方 chat.deepseek.com 生效；' +
-              '保存在本机插件 localStorage（明文，同源脚本理论上可读）；关闭或清除会停止自动保存并删除副本。' +
-              '恢复失败会自动清除副本；你在网页里主动退出后，本次运行不会再自动登录。token 有效期尚未验证。',
-          ),
+            h(
+              'div',
+              { key: 'actions', style: { ...actionRow, marginTop: 10 } },
+              actionButton(
+                '保存模板',
+                () => {
+                  updatePrefs({ bringTemplate: String(templateDraft || '').slice(0, 4000) });
+                  setTemplateDraft(prefs.bringTemplate);
+                  setTemplateNotice('已保存，下次点「带入工作」生效。');
+                },
+                { kind: 'primary' },
+              ),
+              actionButton('恢复默认模板', () => {
+                updatePrefs({ bringTemplate: DEFAULT_BRING_TEMPLATE });
+                setTemplateDraft(DEFAULT_BRING_TEMPLATE);
+                setTemplateNotice('已恢复默认模板。');
+              }),
+            ),
+            templateNotice ? h('div', { key: 'notice' }, noticeBox('success', templateNotice)) : null,
+            h('div', { key: 'help' }, helpDetails('数据如何处理？', [
+              '模板只保存在本机插件设置中，不会上传。',
+              '选中的文字只放在内存里，用完即清，不写入存储。',
+              '超过 ' + BRING_SELECTION_MAX_CHARS + ' 字会截断并提示；填入后不会自动发送。',
+              '没有选中文字或读取失败时，会打开粘贴对话框让你手动确认。',
+            ])),
+          ],
+        ),
+        renderSection(
+          '登录恢复',
+          null,
+          '可选',
+          [
+            settingSwitch(
+              '自动记住登录',
+              '仅保存 userToken，下次启动时尝试恢复；不保存密码。',
+              prefs.rememberLogin,
+              (checked) => {
+                if (checked) {
+                  updatePrefs({ rememberLogin: true });
+                  autoSaveLogin(element);
+                } else {
+                  clearSavedLogin();
+                }
+              },
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12, padding: '9px 10px', borderRadius: 9, background: settingsSurface, border: '1px solid ' + cardBorder } },
+              h('span', { style: { ...hintText, fontSize: 11.5, fontWeight: 500 } }, '当前状态'),
+              h(
+                'span',
+                { role: 'status', style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 } },
+                h('span', { 'aria-hidden': 'true', style: { width: 6, height: 6, borderRadius: '50%', background: state.login.saved ? successColor : muted } }),
+                loginLabel,
+              ),
+            ),
+            h(
+              'div',
+              { style: { ...actionRow, marginTop: 10 } },
+              actionButton('立即保存登录', saveLogin),
+              state.login.saved ? actionButton('关闭并清除登录', clearSavedLogin, { kind: 'danger' }) : null,
+            ),
+            helpDetails('登录信息存在哪里？', [
+              '默认开启：在官方聊天页登录后自动保存，也可手动立即保存；旧设置中明确关闭的值会保留。',
+              '仅对官方 chat.deepseek.com 生效，仅保存 userToken，不保存密码。副本以明文保存在本机插件 localStorage，同源脚本理论上可读，不会上传。',
+              '关闭或清除会停止自动保存并删除副本；恢复失败会自动清除副本；在网页里主动退出后，本次运行不会再自动登录。',
+              'token 有效期尚未验证；怀疑凭据泄露时请清除本机副本，并在 DeepSeek 账号设置中处理。',
+            ]),
+          ],
+        ),
+        renderSection(
+          '诊断与排障',
+          '一般使用无需开启。排查网页加载、保活计数或登录恢复时使用。',
+          '高级',
+          [
+            h(
+              'div',
+              { style: { ...actionRow } },
+              actionButton(state.diagOpen ? '收起诊断面板' : '打开诊断面板', toggleDiag, {
+                title: state.diagOpen ? '收起诊断面板' : '打开诊断面板',
+              }),
+              state.diagOpen ? h('span', { style: { ...hintText, fontSize: 11 } }, '实时更新中；也可以点面板内的「关闭」。') : null,
+            ),
+            state.diagOpen ? h(DiagnosticsPanel) : null,
+          ],
         ),
       );
     }
@@ -2875,7 +3048,6 @@ window.__ModuleLoader__.load({
             })
           : h(TitlebarControls),
         h(PendingBringBar),
-        h(DiagnosticsPanel),
         h(BringDialog),
         // 一键带入的短暂提示（固定文字，不显示选中文字正文）
         state.bring.toast

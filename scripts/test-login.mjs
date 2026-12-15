@@ -83,14 +83,15 @@ async function setup({ prefs, storage = new Map(), pageToken = '' } = {}) {
       const stack = [api.ChatSettingsPage()];
       while (stack.length) {
         const node = stack.pop();
-        if (node?.type === 'label' && node.children.includes('自动记住登录（只保存 userToken 一项）')) {
-          node.children.find(child => child?.type === 'input').props.onChange({ target: { checked } });
+        if (node?.type === 'button' && node.props?.role === 'switch' && node.props?.['aria-label'] === '自动记住登录') {
+          assert.equal(node.props['aria-checked'], !checked);
+          node.props.onClick();
           await flush();
           return;
         }
         if (node?.children) stack.push(...node.children.flat());
       }
-      assert.fail('Missing remember-login checkbox');
+      assert.fail('Missing remember-login switch');
     },
   };
 }
