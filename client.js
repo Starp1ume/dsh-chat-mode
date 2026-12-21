@@ -44,14 +44,23 @@ window.__ModuleLoader__.load({
 
     // 标题栏切换控件的左偏移「兜底值」（px，从窗口左边缘算起）。
     // 正常运行时不再依赖它：控件会实时测量 preload 注入的原生菜单宿主
-    // [data-windows-menu] 的右边界，再留出 TITLEBAR_MENU_GAP 的间距。
+    // [data-dsh-windows-menu] 的右边界，再留出 TITLEBAR_MENU_GAP 的间距。
     // 参考（兜底依据）：菜单栏从 48px 开始，[应用]≈48px + 2px 间隙 + [编辑]≈48px ≈ 146px。
     // macOS 使用会话标题栏布局，不依赖此兜底值。
     const TITLEBAR_LEFT_OFFSET = 154;
 
     // 原生 Windows 菜单宿主选择器（由 preload 的 installWindowsMenu() 注入）。
     // 它的 :host 是 fixed 定位，left 跟随 --dsh-windows-menu-start（展开 48px、收起 84px）。
-    const WINDOWS_MENU_SELECTOR = '[data-windows-menu]';
+    // DSH Desktop 0.14.x 起宿主属性为 data-dsh-windows-menu；旧版为 data-windows-menu，
+    // 两个都保留。只认旧属性时测量会一直失败并回落到兜底值 154：展开态恰好接近
+    // 48 + 菜单宽 + 8，所以看不出问题；侧栏收起后菜单左移到 84，切换条仍停在 154，
+    // 就会盖住「编辑」。
+    const WINDOWS_MENU_SELECTORS = ['[data-dsh-windows-menu]', '[data-windows-menu]'];
+    const WINDOWS_MENU_SELECTOR = WINDOWS_MENU_SELECTORS.join(', ');
+    // 两个宿主都在标题栏里；CSS 侧给每个属性单独加标题栏前缀，避免旧属性的规则变成全局匹配。
+    const TITLEBAR_MENU_SELECTOR = WINDOWS_MENU_SELECTORS.map(
+      (selector) => 'html[data-windows-titlebar] ' + selector,
+    ).join(', ');
 
     // 插件控件与原生菜单右边界之间保留的间距（px）。
     const TITLEBAR_MENU_GAP = 8;
@@ -106,12 +115,15 @@ window.__ModuleLoader__.load({
     // 收起状态：同一个开关变为「打开侧边栏 / Open sidebar」，标题栏还多一个「新建会话 / New session」图标。
     // 这些按钮没有稳定的 data-* 属性，class 是构建时自动生成的，因此只能按 aria-label 精确匹配；
     // 收起态的新会话图标用 [data-sidebar-collapsed="true"] 限定，避免误隐藏展开态侧栏里的同名按钮。
+    // 另外，DSH Desktop 0.14.x 的「工作台」切换器（工作台 / 当前模式）在侧栏里带 z-index:30，
+    // 会越过聊天层（overlay z-index:20）压在网页自己的「开启新对话」上；它带稳定的 data 属性，
+    // 聊天模式下同样收起，返回工作时恢复。
     // ------------------------------------------------------------------
-    // 常量开关：false 时不隐藏或移动这些按钮；菜单/主面板的潮汐过渡不受影响。
+    // 常量开关：false 时不隐藏或移动这些控件；菜单/主面板的潮汐过渡不受影响。
     const HIDE_DSH_SIDEBAR_BUTTON = true;
     // 挂在 <html> 上的属性名；聊天层可见时设为 "1"，撤销时移除。
     const DSH_SIDEBAR_HIDE_ATTR = 'data-chat-mode-hide-toggle';
-    // 被潮水暂时淹没的左上空控件（仍占位，不影响标题栏布局）。
+    // 被潮水暂时淹没的 DSH 控件（标题栏按钮 + 侧栏工作台切换器；按钮仍占位，不影响标题栏布局）。
     const DSH_CONTROL_SELECTORS = [
       'button[aria-label="收起侧边栏"]',
       'button[aria-label="Collapse sidebar"]',
@@ -119,6 +131,8 @@ window.__ModuleLoader__.load({
       'button[aria-label="Open sidebar"]',
       '[data-sidebar-collapsed="true"] button[aria-label="新建会话"]',
       '[data-sidebar-collapsed="true"] button[aria-label="New session"]',
+      // DSH 侧栏里的「工作台」切换器；聊天层（overlay z-index:20）盖不住它（z-index:30）。
+      '[data-dsh-workbench-switcher]',
     ];
     const DSH_CONTROL_SELECTOR = DSH_CONTROL_SELECTORS.join(', ');
     const DSH_HIDDEN_CONTROL_SELECTOR = DSH_CONTROL_SELECTORS.map(
@@ -142,7 +156,7 @@ window.__ModuleLoader__.load({
     const DSH_TIDE_CSS = [
       'html[' + DSH_SIDEBAR_HIDE_ATTR + '="1"][data-windows-titlebar] { --dsh-windows-menu-start: ' +
         CHAT_MODE_MENU_START + 'px !important; }',
-      'html[data-windows-titlebar] [data-windows-menu] { transition: left ' +
+      TITLEBAR_MENU_SELECTOR + ' { transition: left ' +
         TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE + ' !important; }',
       DSH_CONTROL_SELECTOR + ' { transition: opacity ' +
         TIDE_CHROME_MS + 'ms ' + TIDE_GLIDE_EASE + ', transform ' +
@@ -167,7 +181,7 @@ window.__ModuleLoader__.load({
         CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', opacity ' +
         CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ' !important; }',
       '@media (prefers-reduced-motion: reduce) {',
-      '  html[data-windows-titlebar] [data-windows-menu], ' + DSH_CONTROL_SELECTOR + ', ' +
+      '  ' + TITLEBAR_MENU_SELECTOR + ', ' + DSH_CONTROL_SELECTOR + ', ' +
         DSH_HIDDEN_CONTROL_SELECTOR + ' { transition: none !important; }',
       '  ' + NON_DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '], ' +
         NON_DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '], ' +

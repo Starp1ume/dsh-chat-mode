@@ -9,7 +9,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, CHAT_OVERLAY_ROOT_STYLE, modeThumbStyle, bringButtonMotionStyle };',
+  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, CHAT_OVERLAY_ROOT_STYLE, modeThumbStyle, bringButtonMotionStyle, WINDOWS_MENU_SELECTOR, TITLEBAR_MENU_SELECTOR };',
 );
 
 const SWELL = 'cubic-bezier(0.16, 0.84, 0.24, 1)';
@@ -104,6 +104,39 @@ test('菜单、切换控件、左上角开关与工作主区同步过渡', () =>
   assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'));
   assert.ok(css.includes('transition: none !important;'));
   assert.ok(css.includes('transform: none !important; opacity: 1 !important;'));
+});
+
+test('标题栏菜单测量兼容新旧菜单宿主属性，侧栏收起后切换条跟随菜单', () => {
+  const api = load();
+  assert.equal(api.WINDOWS_MENU_SELECTOR, '[data-dsh-windows-menu], [data-windows-menu]');
+  assert.equal(
+    api.TITLEBAR_MENU_SELECTOR,
+    'html[data-windows-titlebar] [data-dsh-windows-menu], html[data-windows-titlebar] [data-windows-menu]',
+  );
+  const css = api.DSH_TIDE_CSS;
+  // 原生菜单的 left 过渡必须作用在新宿主上，否则菜单瞬移、切换条滑过去会和它错位。
+  assert.ok(css.includes(
+    `${api.TITLEBAR_MENU_SELECTOR} { transition: left 480ms ${GLIDE} !important; }`,
+  ));
+  // 减少动态效果时同样覆盖新宿主。
+  assert.ok(css.includes(`  ${api.TITLEBAR_MENU_SELECTOR}, `));
+  // 位置仍按 --dsh-windows-menu-start（展开 48 / 收起 84 / 聊天模式 12）+ 菜单实际宽度计算。
+  assert.ok(source.includes("getPropertyValue('--dsh-windows-menu-start')"));
+  assert.ok(source.includes('next = Math.round(menuStart + rect.width) + TITLEBAR_MENU_GAP;'));
+});
+
+test('聊天模式下收起越过聊天层的 DSH 工作台切换器', () => {
+  const css = load().DSH_TIDE_CSS;
+  // DSH Desktop 0.14.x 的「工作台 / 当前模式」切换器在侧栏里带 z-index:30，位于 overlay（z-index:20）之上；
+  // 不收起就会和网页版自己的「开启新对话」叠在一起。
+  assert.ok(css.includes(
+    'html[data-chat-mode-hide-toggle="1"] [data-dsh-workbench-switcher] { opacity: 0 !important;',
+  ));
+  assert.ok(css.includes('pointer-events: none !important; visibility: hidden !important;'));
+  assert.ok(source.includes("'[data-dsh-workbench-switcher]',"));
+  // 隐藏只在受控属性（聊天模式 + webview 桥可用）期间生效，返回工作模式时由属性撤销恢复。
+  assert.ok(source.includes('document.documentElement.setAttribute(DSH_SIDEBAR_HIDE_ATTR'));
+  assert.ok(source.includes('document.documentElement.removeAttribute(DSH_SIDEBAR_HIDE_ATTR'));
 });
 
 test('macOS 只让会话正文退隐，不移动或减淡含切换条的标题栏', () => {
