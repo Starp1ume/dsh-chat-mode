@@ -10,7 +10,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { encodeVoiceWave, voiceCatalogUsable, voiceCatalogSelection, voiceLimits, voiceButtonPlacement, isChatOrigin, voiceMeasureComposerInPage, voiceInsertTextInPage, VOICE_MIC_SIZE };',
+  'return { encodeVoiceWave, voiceCatalogUsable, voiceCatalogSelection, voiceLimits, voiceButtonPlacement, isChatOrigin, voiceMeasureComposerInPage, voiceInsertTextInPage, voiceLevelFromSamples, VOICE_MIC_SIZE };',
 );
 
 function makeRect(x, y, width, height) {
@@ -67,6 +67,18 @@ test('语音 WAV 必须是 16 kHz 单声道 PCM16 规范格式', () => {
     [0, 1, 2, 3, 4].map(i => view.getInt16(44 + i * 2, true)),
     [0, 16384, -16384, 32767, -32768],
   );
+});
+
+test('录音声波电平按 RMS 换算并截断到 0..1，静音为 0', () => {
+  const api = baseSandbox();
+  assert.equal(api.voiceLevelFromSamples(null), 0);
+  assert.equal(api.voiceLevelFromSamples(new Float32Array(0)), 0);
+  assert.equal(api.voiceLevelFromSamples(new Float32Array(256)), 0);
+  assert.equal(api.voiceLevelFromSamples(new Float32Array(256).fill(1)), 1);
+  // 0.1 的 RMS × 5 = 0.5（与官方 Waveform 的 *5 增益一致；Float32 精度留 1e-6 容差）。
+  assert.ok(Math.abs(api.voiceLevelFromSamples(new Float32Array(256).fill(0.1)) - 0.5) < 1e-6);
+  // 超出满幅的采样同样截断在 1。
+  assert.equal(api.voiceLevelFromSamples(new Float32Array(4).fill(-3)), 1);
 });
 
 test('复制官方语音的 provider 就绪判定：ready / standby / waking 都允许录音', () => {
@@ -286,4 +298,16 @@ test('语音服务惰性挂接：不写进顶层 inject，停用官方语音输�
   // 离开聊天模式、主框架导航、页面崩溃/销毁时都会取消录音。
   assert.ok(source.includes('if (mode === \'work\') cancelVoice();'));
   assert.ok(source.includes('cancelVoice();\n      if (inspectTimer)'));
+  // 动效：录音脉冲 / 实时声波 / 状态条省略号 / 按钮出现与切换浪光都挂在受控 CSS 上。
+  assert.ok(source.includes('@keyframes dsh-chat-mode-voice-pulse'));
+  assert.ok(source.includes('@keyframes dsh-chat-mode-voice-in'));
+  assert.ok(source.includes('@keyframes dsh-chat-mode-voice-dot'));
+  assert.ok(source.includes('@keyframes dsh-chat-mode-tide-sheen'));
+  assert.ok(source.includes("'data-chat-mode-voice-wave': '1'"));
+  assert.ok(source.includes("'data-chat-tide-sheen': '1'"));
+  assert.ok(source.includes('prefers-reduced-motion: reduce'));
+  // 切到工作模式时不再立刻清空测量结果 / 卸载按钮：保留位置，让聊天层的潮汐把它一起带走。
+  assert.ok(source.includes('if (!active) return undefined; // 保留上次位置'));
+  assert.equal(source.includes('setComposer(null)'), false);
+  assert.ok(source.includes('if (!composer) return null;'));
 });
