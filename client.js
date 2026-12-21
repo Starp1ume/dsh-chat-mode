@@ -3103,16 +3103,32 @@ window.__ModuleLoader__.load({
     let voiceNoticeTimer = null;
 
     // 在网页里运行：量出输入框右下角「纸夹 + 发送」按钮的位置。
+    // 只在包含 textarea 的输入区容器内找按钮：会话页向上滚动时，网页会多出一个与发送按钮同列的
+    // 「回到底部」浮动按钮（在输入框上方），全局扫描会把它混进纸夹 / 发送的配对里而测不到。
     // 不读取输入内容、不读取页面其它数据、不写任何东西；只返回位置与图标颜色。
     function voiceMeasureComposerInPage() {
       var ta = document.querySelector('textarea[name="search"]') || document.querySelector('textarea');
       if (!ta) return null;
-      var buttons = Array.prototype.slice.call(document.querySelectorAll('[role="button"], button'));
-      var candidates = buttons.filter(function (el) {
-        if (el === ta || el.contains(ta) || ta.contains(el)) return false;
+      var taRect = ta.getBoundingClientRect();
+      var all = document.querySelectorAll('[role="button"], button');
+      function isSmallButton(el) {
+        if (el === ta || (el.contains && el.contains(ta)) || (ta.contains && ta.contains(el))) return false;
         var b = el.getBoundingClientRect();
-        return b.width >= 24 && b.width <= 64 && b.height >= 24 && b.height <= 64;
-      });
+        if (!(b.width >= 24 && b.width <= 64 && b.height >= 24 && b.height <= 64)) return false;
+        // 纸夹 / 发送在输入框下方的功能行里；输入框上方（「回到底部」、消息操作按钮等）一律排除。
+        return b.top >= taRect.top - 4;
+      }
+      // 从 textarea 往上找第一个包含至少两个小按钮的输入区容器，只在该容器内配对。
+      var scope = ta.parentElement;
+      var candidates = [];
+      while (scope && scope !== document.body) {
+        candidates = Array.prototype.filter.call(all, function (el) {
+          return scope.contains(el) && isSmallButton(el);
+        });
+        if (candidates.length >= 2) break;
+        scope = scope.parentElement;
+      }
+      if (candidates.length < 2) return null;
       candidates.sort(function (a, b) {
         return a.getBoundingClientRect().left - b.getBoundingClientRect().left;
       });
@@ -3137,12 +3153,6 @@ window.__ModuleLoader__.load({
         }
       }
       if (!send || !paperclip || !paperclipRect) return null;
-      // 纸夹必须和输入框在同一个输入区里，避免把页面其它位置的按钮对误当成输入区。
-      var composer = paperclip.parentElement;
-      while (composer && composer !== document.body && !composer.contains(ta)) {
-        composer = composer.parentElement;
-      }
-      if (!composer || composer === document.body) return null;
       var style = window.getComputedStyle(paperclip);
       var bodyClass = document.body ? String(document.body.className || '') : '';
       return {
@@ -3643,10 +3653,15 @@ window.__ModuleLoader__.load({
         };
       }, [active]);
 
-      // 进入聊天模式 / 语音服务就绪时刷新一次目录，决定按钮是否显示。
+      // 进入聊天模式 / 语音服务就绪时刷新目录，决定按钮是否显示；未就绪时定时重试，
+      // 避免一次瞬时失败（或语音服务刚好在重启）让麦克风一直不出现。
       React.useEffect(() => {
-        if (state.mode === 'chat' && state.voice.service) refreshVoiceCatalog();
-      }, [state.mode, state.voice.service]);
+        if (state.mode !== 'chat' || !state.voice.service) return undefined;
+        refreshVoiceCatalog();
+        if (state.voice.catalogUsable) return undefined;
+        const timer = setInterval(() => refreshVoiceCatalog(), 5000);
+        return () => clearInterval(timer);
+      }, [state.mode, state.voice.service, state.voice.catalogUsable]);
 
       // 离开聊天模式时取消正在进行的录音/识别。
       React.useEffect(() => {

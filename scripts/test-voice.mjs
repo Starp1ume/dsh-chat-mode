@@ -136,27 +136,38 @@ test('只对官方 chat.deepseek.com 启用语音按钮与文字写入', () => {
 });
 
 test('网页测量脚本只按输入区和纸夹 / 发送按钮定位，不读取输入内容', () => {
+  const body = { className: 'zh_CN light', parentElement: null };
   const ta = {
     value: 'secret draft text',
     contains: () => false,
     getBoundingClientRect: () => makeRect(321, 296, 774, 60),
+    parentElement: null,
   };
-  const paperclip = { contains: () => false, getBoundingClientRect: () => makeRect(1005, 368, 34, 34) };
-  const send = { contains: () => false, getBoundingClientRect: () => makeRect(1049, 368, 34, 34) };
-  const decoy = { contains: () => false, getBoundingClientRect: () => makeRect(200, 100, 34, 34) };
-  const composer = { contains: el => el === ta || el === paperclip || el === send, parentElement: null };
-  const row = { parentElement: composer, contains: el => el === paperclip || el === send };
+  const paperclip = { contains: () => false, getBoundingClientRect: () => makeRect(1005, 368, 34, 34), parentElement: null };
+  const send = { contains: () => false, getBoundingClientRect: () => makeRect(1049, 368, 34, 34), parentElement: null };
+  const decoy = { contains: () => false, getBoundingClientRect: () => makeRect(200, 100, 34, 34), parentElement: null };
+  // 会话页向上滚动时网页多出的「回到底部」浮动按钮：在输入框上方，x 与发送按钮几乎重合。
+  // 旧实现全局扫描按钮时它会插在纸夹与发送之间，导致量不到输入区、麦克风消失。
+  const scrollButton = { contains: () => false, getBoundingClientRect: () => makeRect(1048, 200, 36, 36), parentElement: null };
+  const textareaRow = { contains: el => el === ta, parentElement: null };
+  const composer = { contains: el => el === ta || el === paperclip || el === send, parentElement: body };
+  const row = { contains: el => el === paperclip || el === send, parentElement: composer };
+  ta.parentElement = textareaRow;
+  textareaRow.parentElement = composer;
   paperclip.parentElement = row;
   send.parentElement = row;
-  const body = { className: 'zh_CN light' };
-  const api = baseSandbox({
-    window: { getComputedStyle: () => ({ color: 'rgb(77, 77, 77)' }) },
-    document: {
-      body,
-      querySelector: selector => (selector.indexOf('textarea') >= 0 ? ta : null),
-      querySelectorAll: () => [decoy, paperclip, send],
-    },
-  });
+
+  const sandboxFor = buttons =>
+    baseSandbox({
+      window: { getComputedStyle: () => ({ color: 'rgb(77, 77, 77)' }) },
+      document: {
+        body,
+        querySelector: selector => (selector.indexOf('textarea') >= 0 ? ta : null),
+        querySelectorAll: () => buttons,
+      },
+    });
+
+  const api = sandboxFor([scrollButton, decoy, paperclip, send]);
   const result = api.voiceMeasureComposerInPage();
   assert.deepEqual(plain(result), {
     href: 'https://chat.deepseek.com/',
@@ -172,8 +183,9 @@ test('网页测量脚本只按输入区和纸夹 / 发送按钮定位，不读�
 
   body.className = 'zh_CN dark';
   assert.equal(api.voiceMeasureComposerInPage().theme, 'dark');
+  body.className = 'zh_CN light';
 
-  // 没有输入框 / 找不到纸夹与发送按钮对 / 不在同一输入区时不显示按钮。
+  // 没有输入框时不显示按钮。
   const noTextarea = baseSandbox({
     document: {
       body,
@@ -182,23 +194,21 @@ test('网页测量脚本只按输入区和纸夹 / 发送按钮定位，不读�
     },
   });
   assert.equal(noTextarea.voiceMeasureComposerInPage(), null);
-  const noPair = baseSandbox({
-    document: {
-      body,
-      querySelector: () => ta,
-      querySelectorAll: () => [decoy],
-    },
-  });
-  assert.equal(noPair.voiceMeasureComposerInPage(), null);
-  const otherComposer = baseSandbox({
-    document: {
-      body,
-      querySelector: () => ta,
-      querySelectorAll: () => [paperclip, send],
-    },
-  });
-  paperclip.parentElement = { parentElement: { contains: () => false, parentElement: null }, contains: () => false };
-  assert.equal(otherComposer.voiceMeasureComposerInPage(), null);
+
+  // 输入区里只有纸夹、没有配对的发送按钮时不显示按钮（页面其它地方的按钮不算数）。
+  assert.equal(sandboxFor([scrollButton, decoy, paperclip]).voiceMeasureComposerInPage(), null);
+
+  // 纸夹 / 发送不在输入框所在的容器里时不显示按钮。
+  const strayRow = { contains: el => el === paperclip || el === send, parentElement: body };
+  const strayComposer = { contains: el => el === ta, parentElement: body };
+  paperclip.parentElement = strayRow;
+  send.parentElement = strayRow;
+  textareaRow.parentElement = strayComposer;
+  assert.equal(sandboxFor([paperclip, send]).voiceMeasureComposerInPage(), null);
+  // 还原，避免影响后续测试。
+  paperclip.parentElement = row;
+  send.parentElement = row;
+  textareaRow.parentElement = composer;
 });
 
 test('网页写入脚本优先用 execCommand 在光标处插入，失败时追加并触发 input 事件', () => {
