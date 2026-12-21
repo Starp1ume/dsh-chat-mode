@@ -166,6 +166,16 @@ window.__ModuleLoader__.load({
         WORK_TIDE_RECEDE + 'px, 0, 0); opacity: 0.82; transition: transform ' +
         CHAT_TIDE_ENTER_TRANSFORM_MS + 'ms ' + TIDE_SWELL_EASE + ', opacity ' +
         CHAT_TIDE_ENTER_OPACITY_MS + 'ms ' + TIDE_SWELL_EASE + ' !important; }',
+      // 网页版语音按钮与状态条动效（只在对应元素渲染时使用）：
+      // - 识别中转圈；按钮首次出现轻回弹；录音脉冲光环；状态条里的省略号。
+      '@keyframes dsh-chat-mode-voice-spin { to { transform: rotate(360deg); } }',
+      '@keyframes dsh-chat-mode-voice-in { 0% { opacity: 0; transform: scale(0.55); } 62% { opacity: 1; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }',
+      '@keyframes dsh-chat-mode-voice-pulse { 0% { opacity: 0.55; transform: scale(0.98); } 70% { opacity: 0; transform: scale(1.95); } 100% { opacity: 0; transform: scale(1.95); } }',
+      '@keyframes dsh-chat-mode-voice-dot { 0%, 80%, 100% { opacity: 0.25; transform: scale(0.72); } 40% { opacity: 1; transform: scale(1); } }',
+      // 进入聊天时一道淡淡的主题色浪光从左向右扫过聊天层；只在聊天层可见（属性=1）期间播放一次，
+      // 离开聊天属性撤销后动画自然停止，下次进入重新播放。不挡点击。
+      '@keyframes dsh-chat-mode-tide-sheen { 0% { transform: translate3d(-130%, 0, 0) skewX(-12deg); opacity: 0; } 14% { opacity: 1; } 82% { opacity: 1; } 100% { transform: translate3d(265%, 0, 0) skewX(-12deg); opacity: 0; } }',
+      'html[' + CHAT_VISIBLE_ATTR + '="1"] [data-chat-tide-sheen] { animation: dsh-chat-mode-tide-sheen 900ms cubic-bezier(0.22, 0.61, 0.36, 1) 60ms both; }',
       '@media (prefers-reduced-motion: reduce) {',
       '  html[data-windows-titlebar] [data-windows-menu], ' + DSH_CONTROL_SELECTOR + ', ' +
         DSH_HIDDEN_CONTROL_SELECTOR + ' { transition: none !important; }',
@@ -174,6 +184,11 @@ window.__ModuleLoader__.load({
         DARWIN_PLATFORM_SELECTOR + ' [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR + ', ' +
         DARWIN_PLATFORM_SELECTOR + '[' + CHAT_VISIBLE_ATTR + '="1"] [' + WORK_SURFACE_ATTR + '] ' + CONVERSATION_CONTENT_SELECTOR +
         ' { transition: none !important; transform: none !important; opacity: 1 !important; }',
+      '  [data-chat-mode-voice-button], [data-chat-mode-voice-button] * { animation: none !important; transition: none !important; }',
+      '  [data-chat-mode-voice-pulse], [data-chat-mode-voice-wave] { display: none !important; }',
+      '  [data-chat-mode-voice-status], [data-chat-mode-voice-status] * { animation: none !important; transition: none !important; }',
+      '  [data-chat-mode-voice] { transition: none !important; }',
+      '  [data-chat-tide-sheen] { animation: none !important; opacity: 0 !important; }',
       '}',
     ].join('\n');
 
@@ -391,6 +406,14 @@ window.__ModuleLoader__.load({
         pending: null, // 待带入草稿的展示信息 { chars, truncated }；正文只在内存变量里
         filling: false, // 提示条「填入当前会话」正在等待无会话路径的自动填入（只临时禁用按钮，不代表没有会话）
       },
+      // 网页版语音输入：录音状态（音频与识别文字只在内存中，不写任何存储）
+      voice: {
+        service: false, // DSH remote.speech 是否可用（与 Harness Agent 同一套语音服务）
+        catalogUsable: false, // 当前选中的语音 provider 是否 ready / standby / waking
+        phase: 'idle', // idle | requesting | recording | transcribing | feedback
+        message: '', // feedback 阶段的提示/错误文案
+        error: false,
+      },
       // 登录恢复状态（只用于显示状态与长度，绝不保存/显示 token 值本身）
       login: {
         saved: false, // 插件自己的 localStorage 里是否存在已保存副本
@@ -584,6 +607,8 @@ window.__ModuleLoader__.load({
       if (mode !== 'chat' && mode !== 'work') return;
       if (state.mode === mode) return;
       state.mode = mode;
+      // 切到工作模式时取消正在进行的录音/识别（识别结果不会再写入网页输入框）
+      if (mode === 'work') cancelVoice();
       // 切回聊天模式时丢弃内存中的待带入草稿（不跨模式保留，也不写任何存储）
       if (mode === 'chat') clearPendingBring();
       saveMode(mode);
@@ -1023,6 +1048,7 @@ window.__ModuleLoader__.load({
     // webview 生命周期：acquire → 创建元素 → 挂事件 → 首次 dom-ready 后 loadURL
     // ------------------------------------------------------------------
     function releaseWebview() {
+      cancelVoice();
       if (inspectTimer) {
         clearTimeout(inspectTimer);
         inspectTimer = null;
@@ -1377,6 +1403,8 @@ window.__ModuleLoader__.load({
           });
           view.addEventListener('did-navigate', (event) => {
             state.counters.navigate += 1;
+            // 主框架跳转（含登录跳转）时取消正在进行的录音/识别，避免把文字写进新页面。
+            cancelVoice();
             // webview 的 did-navigate 只代表主框架导航，不再区分子框架
             record('did-navigate（导航）');
             const target = event && typeof event.url === 'string' ? event.url : '';
@@ -1399,6 +1427,7 @@ window.__ModuleLoader__.load({
           });
           view.addEventListener('did-fail-load', (event) => {
             const code = event && typeof event.errorCode === 'number' ? event.errorCode : 0;
+            cancelVoice();
             if (code === -3) return; // ERR_ABORTED：用户主动中断，不算失败
             state.counters.fail += 1;
             state.phase = 'failed';
@@ -1433,9 +1462,11 @@ window.__ModuleLoader__.load({
           });
           view.addEventListener('render-process-gone', () => {
             state.counters.gone += 1;
+            cancelVoice();
             record('render-process-gone');
           });
           view.addEventListener('destroyed', () => {
+            cancelVoice();
             record('webview destroyed');
           });
 
@@ -1765,6 +1796,25 @@ window.__ModuleLoader__.load({
         ' 24%, transparent) 0%, transparent 72%), ' +
         'linear-gradient(90deg, transparent 14%, color-mix(in srgb, ' + ACCENT_COLOR +
         ' 8%, transparent) 52%, color-mix(in srgb, ' + ACCENT_COLOR + ' 30%, transparent) 100%)',
+    };
+    // 进入聊天时从聊天层左侧扫向右侧的一线淡浪光：只做低透明度主题色叠加，不挡点击。
+    // 动画由 CSS 在 html[data-chat-mode-chat-visible="1"] 期间播放一次；离开聊天时属性撤销，
+    // 动画自然停止，下次进入重新播放（无需 JS 定时器或重新挂载节点）。
+    const CHAT_TIDE_SHEEN_STYLE = {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: 0,
+      width: '38%',
+      zIndex: 3,
+      pointerEvents: 'none',
+      opacity: 0,
+      transform: 'translate3d(-130%, 0, 0) skewX(-12deg)',
+      background:
+        'linear-gradient(90deg, transparent 0%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 10%, transparent) 32%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 20%, transparent) 48%, rgba(255, 255, 255, 0.28) 53%, color-mix(in srgb, ' + ACCENT_COLOR +
+        ' 14%, transparent) 68%, transparent 100%)',
     };
     function prefersReducedMotion() {
       try {
@@ -3059,6 +3109,997 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // ------------------------------------------------------------------
+    // 聊天模式网页版语音输入（与 Harness Agent 同一套语音方案）
+    // ------------------------------------------------------------------
+    // 语音服务直接复用官方语音输入的 `ctx.remote.speech`（同一 provider 选择、同一
+    // 本机 SenseVoice / 云端服务、同一 16 kHz 单声道 PCM16 WAV 格式与上限），
+    // 不新增 Host 路由、不自己下载模型、不把音频发到插件自己的服务。
+    //
+    // 关键：`remote.speech` 只能通过 `ctx.inject(['remote', 'remote.speech'], ...)`
+    // 惰性挂接，不能写进顶层 inject——否则用户停用官方语音输入时，聊天模式插件
+    // 会一直等待语音服务、整个插件都不注册（聊天模式本身会消失）。
+    //
+    // 录音只在用户点击网页输入框右下角的麦克风之后发生：
+    //   getUserMedia → MediaRecorder → 16 kHz 单声道 PCM16 WAV → speech.transcribe
+    // 音频与识别文字只在内存中；识别文字只插入当前网页输入框，不自动发送、不写存储。
+    const VOICE_MIC_SIZE = 34; // 与网页纸夹 / 发送按钮同尺寸（px）
+    const VOICE_MIC_GAP = 10; // 与纸夹按钮的间距（px）
+    const VOICE_MEASURE_INTERVAL_MS = 400; // 跟随网页输入框位置的测量间隔
+    const VOICE_NOTICE_MS = 4000;
+    let voiceScope = null; // ctx.inject(['remote', 'remote.speech']) 的作用域
+    let voiceService = null; // ctx.remote.speech（惰性取得；不可用时为 null）
+    let voiceCatalog = null; // 最近一次 catalog 快照（只读）
+    let voiceSession = null; // 当前录音会话
+    let voiceRun = 0; // 录音/识别代次；取消、切换模式时递增，丢弃迟到结果
+    let voiceNoticeTimer = null;
+
+    // 状态条里的实时声波：从 AnalyserNode 取时域采样换算 RMS，再滚入固定根数的柱子里。
+    // 与官方语音输入的 Waveform 同一思路（RMS × 5、约 50ms 推一帧），只是缩小到状态条内。
+    const VOICE_WAVE_BARS = 22;
+    const VOICE_WAVE_WIDTH = 58;
+    const VOICE_WAVE_HEIGHT = 18;
+    const VOICE_WAVE_INTERVAL_MS = 60;
+    const VOICE_LEVEL_GAIN = 5;
+
+    // 把时域采样换算成 0..1 的声波振幅（RMS × 增益并截断）；静音为 0。
+    function voiceLevelFromSamples(samples) {
+      if (!samples || !samples.length) return 0;
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const value = samples[i] || 0;
+        sum += value * value;
+      }
+      const rms = Math.sqrt(sum / samples.length);
+      return Math.max(0, Math.min(1, rms * VOICE_LEVEL_GAIN));
+    }
+
+    // 读取当前录音的实时振幅；AnalyserNode 未就绪或已释放时返回 0（不影响录音/识别）。
+    function voiceSessionLevel() {
+      const session = voiceSession;
+      if (!session || !session.analyser || !session.levelSamples) return 0;
+      try {
+        session.analyser.getFloatTimeDomainData(session.levelSamples);
+        return voiceLevelFromSamples(session.levelSamples);
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    // 在网页里运行：量出输入框右下角「纸夹 + 发送」按钮的位置。
+    // 只在包含 textarea 的输入区容器内找按钮：会话页向上滚动时，网页会多出一个与发送按钮同列的
+    // 「回到底部」浮动按钮（在输入框上方），全局扫描会把它混进纸夹 / 发送的配对里而测不到。
+    // 不读取输入内容、不读取页面其它数据、不写任何东西；只返回位置与图标颜色。
+    function voiceMeasureComposerInPage() {
+      var ta = document.querySelector('textarea[name="search"]') || document.querySelector('textarea');
+      if (!ta) return null;
+      var taRect = ta.getBoundingClientRect();
+      var all = document.querySelectorAll('[role="button"], button');
+      function isSmallButton(el) {
+        if (el === ta || (el.contains && el.contains(ta)) || (ta.contains && ta.contains(el))) return false;
+        var b = el.getBoundingClientRect();
+        if (!(b.width >= 24 && b.width <= 64 && b.height >= 24 && b.height <= 64)) return false;
+        // 纸夹 / 发送在输入框下方的功能行里；输入框上方（「回到底部」、消息操作按钮等）一律排除。
+        return b.top >= taRect.top - 4;
+      }
+      // 从 textarea 往上找第一个包含至少两个小按钮的输入区容器，只在该容器内配对。
+      var scope = ta.parentElement;
+      var candidates = [];
+      while (scope && scope !== document.body) {
+        candidates = Array.prototype.filter.call(all, function (el) {
+          return scope.contains(el) && isSmallButton(el);
+        });
+        if (candidates.length >= 2) break;
+        scope = scope.parentElement;
+      }
+      if (candidates.length < 2) return null;
+      candidates.sort(function (a, b) {
+        return a.getBoundingClientRect().left - b.getBoundingClientRect().left;
+      });
+      var send = null;
+      var paperclip = null;
+      var paperclipRect = null;
+      for (var i = candidates.length - 1; i > 0; i--) {
+        var a = candidates[i];
+        var b = candidates[i - 1];
+        var ra = a.getBoundingClientRect();
+        var rb = b.getBoundingClientRect();
+        if (
+          Math.abs(ra.top - rb.top) <= 6 &&
+          Math.abs(ra.height - rb.height) <= 6 &&
+          ra.left - rb.right >= 0 &&
+          ra.left - rb.right <= 24
+        ) {
+          send = a;
+          paperclip = b;
+          paperclipRect = rb;
+          break;
+        }
+      }
+      if (!send || !paperclip || !paperclipRect) return null;
+      var style = window.getComputedStyle(paperclip);
+      var bodyClass = document.body ? String(document.body.className || '') : '';
+      return {
+        href: location.href,
+        x: Math.round(paperclipRect.left),
+        y: Math.round(paperclipRect.top),
+        w: Math.round(paperclipRect.width),
+        h: Math.round(paperclipRect.height),
+        color: (style && style.color) || '',
+        theme: /(^|\s)dark(\s|$)/.test(bodyClass) ? 'dark' : 'light',
+      };
+    }
+
+    // 在网页里运行：把识别出的文字插入输入框光标处；失败时追加到末尾。
+    // 只做写入文字一件事，不读取、不发送、不点击任何按钮。text 作为数据参数传入。
+    function voiceInsertTextInPage(text) {
+      var ta = document.querySelector('textarea[name="search"]') || document.querySelector('textarea');
+      if (!ta) return { ok: false, reason: 'no-textarea' };
+      var before = ta.value;
+      var inserted = false;
+      try {
+        ta.focus();
+      } catch (e) {}
+      try {
+        inserted = document.execCommand('insertText', false, text);
+      } catch (e) {}
+      if (!inserted || ta.value === before) {
+        try {
+          var setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+          var next = before + text;
+          setter.call(ta, next);
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        } catch (e) {
+          return { ok: false, reason: 'insert-failed' };
+        }
+      }
+      return { ok: ta.value.indexOf(text) >= 0, valueLength: ta.value.length };
+    }
+
+    // 把 16 kHz 单声道浮点采样编码成规范 PCM16 WAV（与官方语音输入相同的格式）。
+    function encodeVoiceWave(samples) {
+      const bytes = new Uint8Array(44 + samples.length * 2);
+      const view = new DataView(bytes.buffer);
+      const text = (at, value) => {
+        for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i);
+      };
+      text(0, 'RIFF');
+      view.setUint32(4, bytes.length - 8, true);
+      text(8, 'WAVE');
+      text(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, 16000, true);
+      view.setUint32(28, 32000, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      text(36, 'data');
+      view.setUint32(40, samples.length * 2, true);
+      for (let i = 0; i < samples.length; i++) {
+        const value = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(44 + i * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+      }
+      return bytes;
+    }
+
+    function voiceBytesToBase64(bytes) {
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 8192) {
+        text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+      }
+      return btoa(text);
+    }
+
+    function voiceCatalogProvider(catalog) {
+      if (!catalog || !catalog.selection || !Array.isArray(catalog.providers)) return null;
+      return catalog.providers.find((item) => item && item.id === catalog.selection.providerId) || null;
+    }
+
+    // 与官方语音输入一致：ready / standby / waking 都可录音；standby 在转写时拉起模型。
+    function voiceCatalogUsable(catalog) {
+      const provider = voiceCatalogProvider(catalog);
+      const phase = provider && provider.preparation && provider.preparation.phase;
+      return phase === 'ready' || phase === 'standby' || phase === 'waking';
+    }
+
+    function voiceCatalogSelection(catalog) {
+      const selection = catalog && catalog.selection ? catalog.selection : {};
+      const out = {};
+      if (typeof selection.providerId === 'string') out.providerId = selection.providerId;
+      if (typeof selection.language === 'string') out.language = selection.language;
+      return out;
+    }
+
+    function voiceLimits(catalog) {
+      const maxDuration = Number(catalog && catalog.maxDurationSeconds);
+      const maxBytes = Number(catalog && catalog.maxAudioBytes);
+      return {
+        maxDurationSeconds:
+          Number.isFinite(maxDuration) && maxDuration > 0
+            ? Math.min(120, Math.max(1, Math.floor(maxDuration)))
+            : 120,
+        maxAudioBytes:
+          Number.isFinite(maxBytes) && maxBytes > 0
+            ? Math.min(8 * 1024 * 1024, Math.max(64 * 1024, Math.floor(maxBytes)))
+            : 4 * 1024 * 1024,
+      };
+    }
+
+    // 麦克风按钮放在纸夹按钮左侧 VOICE_MIC_GAP 处，与纸夹垂直居中对齐。
+    function voiceButtonPlacement(composer, size = VOICE_MIC_SIZE, gap = VOICE_MIC_GAP) {
+      const height = composer && Number.isFinite(composer.h) ? composer.h : size;
+      const top = composer && Number.isFinite(composer.y) ? composer.y + Math.round((height - size) / 2) : 0;
+      const left = composer && Number.isFinite(composer.x) ? composer.x - gap - size : 0;
+      return { left, top, size };
+    }
+
+    function formatVoiceTime(seconds) {
+      const value = Math.max(0, Math.floor(seconds || 0));
+      const minutes = Math.floor(value / 60);
+      const rest = value % 60;
+      return minutes + ':' + (rest < 10 ? '0' : '') + rest;
+    }
+
+    function sameVoiceComposer(a, b) {
+      if (a === b) return true;
+      if (!a || !b) return false;
+      return (
+        a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h &&
+        a.href === b.href && a.color === b.color && a.theme === b.theme
+      );
+    }
+
+    async function refreshVoiceCatalog() {
+      const speech = voiceService;
+      if (!speech || typeof speech.catalog !== 'function') return null;
+      try {
+        const result = await speech.catalog();
+        if (result && result.ok && result.value) {
+          voiceCatalog = result.value;
+          const usable = voiceCatalogUsable(voiceCatalog);
+          if (state.voice.catalogUsable !== usable) {
+            state.voice.catalogUsable = usable;
+            notify();
+          }
+          return voiceCatalog;
+        }
+      } catch {
+        // 语音服务暂不可用：按未就绪处理，不影响聊天模式
+      }
+      voiceCatalog = null;
+      if (state.voice.catalogUsable) {
+        state.voice.catalogUsable = false;
+        notify();
+      }
+      return null;
+    }
+
+    function setVoicePhase(phase, message, error) {
+      state.voice.phase = phase;
+      state.voice.message = message || '';
+      state.voice.error = !!error;
+      notify();
+    }
+
+    function clearVoiceNoticeTimer() {
+      if (voiceNoticeTimer) {
+        clearTimeout(voiceNoticeTimer);
+        voiceNoticeTimer = null;
+      }
+    }
+
+    function showVoiceFeedback(message, error, ms) {
+      clearVoiceNoticeTimer();
+      state.voice.phase = 'feedback';
+      state.voice.message = message || '';
+      state.voice.error = !!error;
+      notify();
+      voiceNoticeTimer = setTimeout(() => {
+        voiceNoticeTimer = null;
+        if (state.voice.phase === 'feedback') {
+          state.voice.phase = 'idle';
+          state.voice.message = '';
+          state.voice.error = false;
+          notify();
+        }
+      }, ms || VOICE_NOTICE_MS);
+    }
+
+    function stopVoiceTracks(session) {
+      try {
+        if (session && session.stream) {
+          session.stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch (e) {}
+          });
+        }
+      } catch (e) {}
+      // 关闭只为声波服务的 AnalyserNode 音频上下文；录音/识别不受影响。
+      try {
+        if (session && session.audioContext) {
+          const audioContext = session.audioContext;
+          session.audioContext = null;
+          session.analyser = null;
+          session.levelSamples = null;
+          if (audioContext.state !== 'closed' && typeof audioContext.close === 'function') {
+            const pending = audioContext.close();
+            if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+          }
+        }
+      } catch (e) {}
+    }
+
+    function cancelVoice() {
+      voiceRun += 1;
+      const session = voiceSession;
+      voiceSession = null;
+      if (session) {
+        if (session.timer) {
+          clearTimeout(session.timer);
+          session.timer = null;
+        }
+        try {
+          session.abort.abort();
+        } catch (e) {}
+        try {
+          if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop();
+        } catch (e) {}
+        stopVoiceTracks(session);
+      }
+      clearVoiceNoticeTimer();
+      if (state.voice.phase !== 'idle') {
+        state.voice.phase = 'idle';
+        state.voice.message = '';
+        state.voice.error = false;
+        notify();
+      }
+    }
+
+    async function startVoice() {
+      const currentPhase = state.voice.phase;
+      if (currentPhase === 'requesting' || currentPhase === 'recording' || currentPhase === 'transcribing') return;
+      clearVoiceNoticeTimer();
+      const speech = voiceService;
+      if (!speech || typeof speech.transcribe !== 'function') {
+        showVoiceFeedback('语音服务不可用，请先在 Harness 中启用「语音输入」', true, 5000);
+        return;
+      }
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+        typeof MediaRecorder === 'undefined'
+      ) {
+        showVoiceFeedback('当前环境不支持录音', true, 5000);
+        return;
+      }
+      const catalog = await refreshVoiceCatalog();
+      if (!catalog || !voiceCatalogUsable(catalog)) {
+        showVoiceFeedback('语音输入尚未就绪，请先在 Harness 设置中准备语音模型', true, 5000);
+        return;
+      }
+      const limits = voiceLimits(catalog);
+      const selection = voiceCatalogSelection(catalog);
+      const run = ++voiceRun;
+      setVoicePhase('requesting', '正在请求麦克风…', false);
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false,
+        });
+      } catch (error) {
+        if (run !== voiceRun) return;
+        const name = error && error.name;
+        const message =
+          name === 'NotAllowedError'
+            ? '麦克风权限被拒绝，请在系统设置中允许 DSH 使用麦克风'
+            : name === 'NotFoundError' || name === 'OverconstrainedError'
+              ? '没有找到可用的麦克风'
+              : '无法开始录音：' + firstLine(error);
+        showVoiceFeedback(message, true, 5000);
+        return;
+      }
+      if (run !== voiceRun) {
+        stopVoiceTracks({ stream });
+        return;
+      }
+      let recorder;
+      try {
+        recorder = new MediaRecorder(stream);
+      } catch (error) {
+        stopVoiceTracks({ stream });
+        showVoiceFeedback('无法开始录音：' + firstLine(error), true, 5000);
+        return;
+      }
+      const session = {
+        run,
+        stream,
+        recorder,
+        chunks: [],
+        startedAt: Date.now(),
+        timer: null,
+        abort: new AbortController(),
+        selection,
+        maxDurationSeconds: limits.maxDurationSeconds,
+        maxAudioBytes: limits.maxAudioBytes,
+      };
+      // 实时电平（AnalyserNode）只用于状态条里的声波；拿不到就不显示声波，录音照常。
+      try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtor) {
+          const audioContext = new AudioCtor();
+          try {
+            const analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.55;
+            audioContext.createMediaStreamSource(stream).connect(analyser);
+            session.audioContext = audioContext;
+            session.analyser = analyser;
+            session.levelSamples = new Float32Array(analyser.fftSize);
+            if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
+              Promise.resolve(audioContext.resume()).catch(() => {});
+            }
+          } catch (error) {
+            try {
+              const pending = audioContext.close();
+              if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+            } catch (e) {}
+          }
+        }
+      } catch (e) {
+        // 电平动画不可用：不影响录音
+      }
+      recorder.ondataavailable = (event) => {
+        if (event && event.data && event.data.size > 0) session.chunks.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (voiceSession === session) {
+          voiceSession = null;
+          stopVoiceTracks(session);
+          showVoiceFeedback('录音出错，请重试', true, 4500);
+        }
+      };
+      try {
+        recorder.start();
+      } catch (error) {
+        stopVoiceTracks(session);
+        showVoiceFeedback('无法开始录音：' + firstLine(error), true, 5000);
+        return;
+      }
+      voiceSession = session;
+      session.timer = setTimeout(() => {
+        if (voiceSession === session && state.voice.phase === 'recording') finishVoice();
+      }, limits.maxDurationSeconds * 1000);
+      setVoicePhase('recording', '', false);
+    }
+
+    function voiceStopAndEncode(session) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        try {
+          if (!session.recorder || session.recorder.state === 'inactive') {
+            done();
+            return;
+          }
+          session.recorder.onstop = done;
+          session.recorder.onerror = () => {
+            if (settled) return;
+            settled = true;
+            reject(new Error('record-failed'));
+          };
+          session.recorder.stop();
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            reject(error);
+          }
+        }
+      }).then(() => {
+        stopVoiceTracks(session);
+        const blob = new Blob(session.chunks, { type: (session.recorder && session.recorder.mimeType) || 'audio/webm' });
+        if (!blob.size) throw new Error('empty');
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx || typeof OfflineAudioContext === 'undefined') throw new Error('audio-context');
+        const context = new Ctx();
+        const close = () => {
+          try {
+            context.close();
+          } catch (e) {}
+        };
+        return blob
+          .arrayBuffer()
+          .then((buffer) => context.decodeAudioData(buffer))
+          .then((decoded) => {
+            const seconds = Math.min(decoded.duration, session.maxDurationSeconds);
+            const frames = Math.max(1, Math.floor(seconds * 16000));
+            const offline = new OfflineAudioContext(1, frames, 16000);
+            const source = offline.createBufferSource();
+            source.buffer = decoded;
+            source.connect(offline.destination);
+            source.start();
+            return offline.startRendering().then((rendered) => {
+              close();
+              return encodeVoiceWave(rendered.getChannelData(0));
+            });
+          })
+          .catch((error) => {
+            close();
+            throw error;
+          });
+      });
+    }
+
+    async function insertVoiceText(text) {
+      const view = element;
+      if (!view || typeof view.executeJavaScript !== 'function') return false;
+      try {
+        const result = await view.executeJavaScript(
+          '(' + voiceInsertTextInPage.toString() + ')(' + JSON.stringify(text) + ')',
+        );
+        return !!(result && result.ok);
+      } catch {
+        return false;
+      }
+    }
+
+    async function finishVoice() {
+      const session = voiceSession;
+      if (!session || state.voice.phase !== 'recording') return;
+      voiceSession = null;
+      if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+      }
+      setVoicePhase('transcribing', '', false);
+      try {
+        const bytes = await voiceStopAndEncode(session);
+        if (session.run !== voiceRun) return;
+        if (bytes.length > session.maxAudioBytes) {
+          showVoiceFeedback('录音过长，请缩短后再试', true, 4500);
+          return;
+        }
+        const speech = voiceService;
+        if (!speech || typeof speech.transcribe !== 'function') {
+          showVoiceFeedback('语音服务不可用，请重新打开聊天模式后再试', true, 5000);
+          return;
+        }
+        const result = await speech.transcribe(
+          Object.assign({ audioBase64: voiceBytesToBase64(bytes) }, session.selection),
+          session.abort.signal,
+        );
+        if (session.run !== voiceRun) return;
+        if (!result || !result.ok) {
+          const detail = result && result.error && result.error.message ? '：' + result.error.message : '';
+          showVoiceFeedback('语音识别失败' + detail, true, 5000);
+          return;
+        }
+        const text = result.value && typeof result.value.text === 'string' ? result.value.text.trim() : '';
+        if (!text) {
+          showVoiceFeedback('没有识别到内容，请再试一次', true, 4000);
+          return;
+        }
+        const inserted = await insertVoiceText(text);
+        if (session.run !== voiceRun) return;
+        if (!inserted) {
+          showVoiceFeedback('识别成功，但未能写入网页输入框，请重试', true, 5000);
+          return;
+        }
+        showVoiceFeedback('已插入 ' + text.length + ' 字', false, 1600);
+      } catch (error) {
+        if (session.run !== voiceRun) return;
+        if (error && error.name === 'AbortError') {
+          setVoicePhase('idle', '', false);
+          return;
+        }
+        const message =
+          error && error.message === 'empty'
+            ? '没有录到声音，请再试一次'
+            : '语音识别失败：' + firstLine(error);
+        showVoiceFeedback(message, true, 5000);
+      }
+    }
+
+    // 无 UI 的语音按钮：渲染在聊天层内（覆盖在 webview 上方），位置跟随网页输入框。
+    // 未在聊天模式、网页未就绪、语音服务不可用或找不到输入区时不渲染。
+    // 麦克风出现后保留在聊天层里：切到工作模式时让潮汐把聊天层和麦克风一起带走（不再瞬间卸载），
+    // 回到聊天时也不用等测量完成才出现；工作模式下由聊天层负责淡出/淡入。
+    function VoiceControls() {
+      useSpike();
+      const wrapperRef = React.useRef(null);
+      const waveRef = React.useRef(null);
+      const lastStatusRef = React.useRef('');
+      const [composer, setComposer] = React.useState(null);
+      const [elapsed, setElapsed] = React.useState(0);
+      const [hovered, setHovered] = React.useState(false);
+      const inChat = state.mode === 'chat';
+      const live =
+        state.bridge === 'ok' &&
+        state.phase === 'ready' &&
+        !state.mask &&
+        state.voice.service &&
+        state.voice.catalogUsable;
+      const active = inChat && live;
+      // 聊天模式里语音不可用时淡出；工作模式里保持渲染，由聊天层的潮汐淡出/淡入。
+      const shown = inChat ? live : true;
+
+      // 按钮不可用时清掉悬停态（切换模式/服务不可用时 mouseleave 未必触发）。
+      React.useEffect(() => {
+        if (!active) setHovered(false);
+      }, [active]);
+
+      React.useEffect(() => {
+        if (!active) return undefined; // 保留上次位置：切模式时让麦克风跟着聊天层一起退潮
+        let disposed = false;
+        let busy = false;
+        const measure = () => {
+          if (disposed || busy) return;
+          const view = typeof element !== 'undefined' ? element : null;
+          if (!view || typeof view.executeJavaScript !== 'function') return;
+          busy = true;
+          Promise.resolve(view.executeJavaScript('(' + voiceMeasureComposerInPage.toString() + ')()'))
+            .then((result) => {
+              busy = false;
+              if (disposed) return;
+              const next = result && isChatOrigin(result.href) ? result : null;
+              setComposer((prev) => (sameVoiceComposer(prev, next) ? prev : next));
+            })
+            .catch(() => {
+              busy = false;
+              if (!disposed) setComposer((prev) => (prev ? null : prev));
+            });
+        };
+        measure();
+        const timer = setInterval(measure, VOICE_MEASURE_INTERVAL_MS);
+        window.addEventListener('resize', measure);
+        return () => {
+          disposed = true;
+          clearInterval(timer);
+          window.removeEventListener('resize', measure);
+        };
+      }, [active]);
+
+      // 进入聊天模式 / 语音服务就绪时刷新目录，决定按钮是否显示；未就绪时定时重试，
+      // 避免一次瞬时失败（或语音服务刚好在重启）让麦克风一直不出现。
+      React.useEffect(() => {
+        if (state.mode !== 'chat' || !state.voice.service) return undefined;
+        refreshVoiceCatalog();
+        if (state.voice.catalogUsable) return undefined;
+        const timer = setInterval(() => refreshVoiceCatalog(), 5000);
+        return () => clearInterval(timer);
+      }, [state.mode, state.voice.service, state.voice.catalogUsable]);
+
+      // 离开聊天模式时取消正在进行的录音/识别。
+      React.useEffect(() => {
+        if (state.mode !== 'chat' && state.voice.phase !== 'idle') cancelVoice();
+      }, [state.mode, state.voice.phase]);
+
+      // 录音计时（仅用于按钮旁的状态提示）。
+      React.useEffect(() => {
+        if (state.voice.phase !== 'recording') {
+          setElapsed(0);
+          return undefined;
+        }
+        const update = () => {
+          if (voiceSession) setElapsed(Math.max(0, Math.round((Date.now() - voiceSession.startedAt) / 1000)));
+        };
+        update();
+        const timer = setInterval(update, 250);
+        return () => clearInterval(timer);
+      }, [state.voice.phase]);
+
+      // 录音时在状态条里滚动显示实时声波：直接画 canvas，不触发整棵树的 React 重渲染。
+      React.useEffect(() => {
+        if (state.voice.phase !== 'recording') return undefined;
+        const canvas = waveRef.current;
+        if (!canvas || typeof canvas.getContext !== 'function') return undefined;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return undefined;
+        const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        canvas.width = Math.round(VOICE_WAVE_WIDTH * dpr);
+        canvas.height = Math.round(VOICE_WAVE_HEIGHT * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const history = new Array(VOICE_WAVE_BARS).fill(0);
+        let frame = 0;
+        let lastAt = 0;
+        const draw = (now) => {
+          if (now - lastAt >= VOICE_WAVE_INTERVAL_MS) {
+            lastAt = now;
+            history.shift();
+            history.push(voiceSessionLevel());
+          }
+          ctx.clearRect(0, 0, VOICE_WAVE_WIDTH, VOICE_WAVE_HEIGHT);
+          ctx.fillStyle = 'rgba(183, 197, 255, 0.96)';
+          const barWidth = 2;
+          const gap = (VOICE_WAVE_WIDTH - VOICE_WAVE_BARS * barWidth) / (VOICE_WAVE_BARS - 1);
+          for (let i = 0; i < VOICE_WAVE_BARS; i++) {
+            const barHeight = 2 + history[i] * (VOICE_WAVE_HEIGHT - 2);
+            const x = i * (barWidth + gap);
+            const y = (VOICE_WAVE_HEIGHT - barHeight) / 2;
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, barWidth, barHeight, 1);
+            else ctx.rect(x, y, barWidth, barHeight);
+            ctx.fill();
+          }
+          frame = requestAnimationFrame(draw);
+        };
+        frame = requestAnimationFrame(draw);
+        return () => cancelAnimationFrame(frame);
+      }, [state.voice.phase]);
+
+      if (!composer) return null;
+
+      const placement = voiceButtonPlacement(composer);
+      let offsetX = 0;
+      let offsetY = 0;
+      try {
+        const wrapper = wrapperRef.current;
+        const view = element;
+        if (wrapper && view && typeof view.getBoundingClientRect === 'function') {
+          const wr = wrapper.getBoundingClientRect();
+          const vr = view.getBoundingClientRect();
+          offsetX = vr.left - wr.left;
+          offsetY = vr.top - wr.top;
+        }
+      } catch (e) {
+        // 使用 0 偏移
+      }
+      const left = Math.round(placement.left + offsetX);
+      const top = Math.round(placement.top + offsetY);
+      const phase = state.voice.phase;
+      const recording = phase === 'recording';
+      const working = phase === 'requesting' || phase === 'transcribing';
+      const statusText = recording
+        ? '正在录音 ' + formatVoiceTime(elapsed) + ' · 再点一下结束'
+        : phase === 'requesting'
+          ? '正在请求麦克风…'
+          : phase === 'transcribing'
+            ? '正在识别…'
+            : phase === 'feedback'
+              ? state.voice.message
+              : '';
+      const showStatus = statusText.length > 0;
+      // 淡出时保留上一条文案，气泡不会先变空再消失。
+      if (statusText) lastStatusRef.current = statusText;
+      const bubbleText = statusText || lastStatusRef.current;
+      const dark = composer.theme === 'dark';
+      const wrapperWidth = wrapperRef.current ? wrapperRef.current.clientWidth : window.innerWidth || 0;
+      const bubbleWidth = 264;
+      const statusLeft = Math.max(8, Math.min(left + VOICE_MIC_SIZE - bubbleWidth, Math.max(8, wrapperWidth - bubbleWidth - 8)));
+      const statusTop = Math.max(8, top - 46);
+      const idleColor = composer.color || '#5f6368';
+      const buttonBackground = recording
+        ? '#4d6bfe'
+        : working
+          ? dark
+            ? 'rgba(124, 148, 255, 0.18)'
+            : 'rgba(77, 107, 254, 0.10)'
+          : hovered
+            ? dark
+              ? 'rgba(255, 255, 255, 0.12)'
+              : 'rgba(0, 0, 0, 0.07)'
+            : 'transparent';
+      const buttonColor = recording
+        ? '#ffffff'
+        : working
+          ? dark
+            ? '#aebcff'
+            : '#4d6bfe'
+          : idleColor;
+      const buttonTransform = hovered && !recording && !working ? 'scale(1.08)' : 'scale(1)';
+      const pulseRings = recording
+        ? [0, 1].map((index) =>
+            h('span', {
+              key: 'voice-pulse-' + index,
+              'data-chat-mode-voice-pulse': '1',
+              'aria-hidden': 'true',
+              style: {
+                position: 'absolute',
+                left: left + VOICE_MIC_SIZE / 2,
+                top: top + VOICE_MIC_SIZE / 2,
+                width: VOICE_MIC_SIZE,
+                height: VOICE_MIC_SIZE,
+                marginLeft: -VOICE_MIC_SIZE / 2,
+                marginTop: -VOICE_MIC_SIZE / 2,
+                borderRadius: '50%',
+                border: '1.5px solid rgba(77, 107, 254, 0.55)',
+                pointerEvents: 'none',
+                animation: 'dsh-chat-mode-voice-pulse 1800ms cubic-bezier(0.22, 0.61, 0.36, 1) ' + index * 900 + 'ms infinite',
+              },
+            }),
+          )
+        : null;
+      const bubbleIndicator = recording
+        ? h('canvas', {
+            ref: waveRef,
+            'data-chat-mode-voice-wave': '1',
+            'aria-hidden': 'true',
+            width: VOICE_WAVE_WIDTH,
+            height: VOICE_WAVE_HEIGHT,
+            style: { width: VOICE_WAVE_WIDTH, height: VOICE_WAVE_HEIGHT, display: 'block', flex: '0 0 auto' },
+          })
+        : working
+          ? h(
+              'span',
+              { 'data-chat-mode-voice-dots': '1', 'aria-hidden': 'true', style: { display: 'inline-flex', alignItems: 'center', gap: 3, flex: '0 0 auto' } },
+              [0, 1, 2].map((index) =>
+                h('span', {
+                  key: index,
+                  'data-chat-mode-voice-dot': '1',
+                  style: {
+                    width: 4,
+                    height: 4,
+                    borderRadius: '50%',
+                    background: 'rgba(199, 210, 255, 0.95)',
+                    display: 'inline-block',
+                    animation: 'dsh-chat-mode-voice-dot 1100ms ease-in-out infinite',
+                    animationDelay: index * 160 + 'ms',
+                  },
+                }),
+              ),
+            )
+          : h('span', {
+              'data-chat-mode-voice-dot': '1',
+              'aria-hidden': 'true',
+              style: {
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: state.voice.error ? '#ffb4b4' : '#86e3b0',
+                flex: '0 0 auto',
+              },
+            });
+      const statusMotion = showStatus
+        ? 'opacity 160ms ease, transform 200ms cubic-bezier(0.22, 0.9, 0.24, 1), visibility 0s linear 0s, left 220ms cubic-bezier(0.22, 0.9, 0.24, 1), top 220ms cubic-bezier(0.22, 0.9, 0.24, 1)'
+        : 'opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms, left 220ms cubic-bezier(0.22, 0.9, 0.24, 1), top 220ms cubic-bezier(0.22, 0.9, 0.24, 1)';
+      return h(
+        'div',
+        {
+          ref: wrapperRef,
+          'data-chat-mode-voice': '1',
+          style: {
+            position: 'absolute',
+            inset: 0,
+            zIndex: 5,
+            pointerEvents: 'none',
+            opacity: shown ? 1 : 0,
+            transition: 'opacity 220ms ease',
+          },
+        },
+        h(
+          'div',
+          {
+            'data-chat-mode-voice-status': '1',
+            'data-error': state.voice.error ? '1' : undefined,
+            role: 'status',
+            'aria-live': 'polite',
+            style: {
+              position: 'absolute',
+              left: statusLeft,
+              top: statusTop,
+              width: bubbleWidth,
+              boxSizing: 'border-box',
+              padding: '6px 10px',
+              borderRadius: 8,
+              background: state.voice.error ? 'rgba(120, 28, 28, 0.92)' : 'rgba(24, 24, 28, 0.9)',
+              color: '#fff',
+              fontSize: 12,
+              lineHeight: '18px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 7,
+              pointerEvents: 'none',
+              boxShadow: '0 6px 18px rgba(0, 0, 0, 0.18)',
+              wordBreak: 'break-word',
+              opacity: showStatus ? 1 : 0,
+              transform: showStatus ? 'translate3d(0, 0, 0) scale(1)' : 'translate3d(0, 6px, 0) scale(0.97)',
+              visibility: showStatus ? 'visible' : 'hidden',
+              transition: statusMotion,
+            },
+          },
+          bubbleIndicator,
+          bubbleText,
+        ),
+        pulseRings,
+        h(
+          'button',
+          {
+            type: 'button',
+            'data-chat-mode-voice-button': '1',
+            'data-state': recording ? 'recording' : working ? 'transcribing' : 'idle',
+            'aria-label': recording ? '停止语音输入' : '语音输入',
+            title: recording ? '停止并识别' : '语音输入',
+            onClick: () => {
+              if (recording) finishVoice();
+              else if (!working) startVoice();
+            },
+            onMouseEnter: () => setHovered(true),
+            onMouseLeave: () => setHovered(false),
+            style: {
+              position: 'absolute',
+              left,
+              top,
+              width: VOICE_MIC_SIZE,
+              height: VOICE_MIC_SIZE,
+              padding: 0,
+              margin: 0,
+              border: 'none',
+              borderRadius: '50%',
+              background: buttonBackground,
+              color: buttonColor,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: active ? (working ? 'default' : 'pointer') : 'default',
+              pointerEvents: active ? 'auto' : 'none',
+              boxShadow: recording ? '0 3px 12px rgba(77, 107, 254, 0.35)' : 'none',
+              transform: buttonTransform,
+              transition:
+                'background-color 160ms ease, color 160ms ease, box-shadow 200ms ease, transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), left 220ms cubic-bezier(0.22, 0.9, 0.24, 1), top 220ms cubic-bezier(0.22, 0.9, 0.24, 1)',
+              animation: 'dsh-chat-mode-voice-in 360ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+              boxSizing: 'border-box',
+            },
+          },
+          recording
+            ? h(
+                'svg',
+                { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { animation: 'dsh-chat-mode-voice-in 240ms ease-out' } },
+                h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.5, fill: 'currentColor' }),
+              )
+            : working
+              ? h(
+                  'span',
+                  { 'aria-hidden': 'true', style: { position: 'relative', width: 18, height: 18, display: 'inline-block', flex: '0 0 auto' } },
+                  h('span', {
+                    style: {
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: '50%',
+                      border: '2px solid ' + (dark ? 'rgba(174, 188, 255, 0.25)' : 'rgba(77, 107, 254, 0.22)'),
+                    },
+                  }),
+                  h('span', {
+                    'data-chat-mode-voice-spin': '1',
+                    style: {
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: '50%',
+                      border: '2px solid transparent',
+                      borderTopColor: 'currentColor',
+                      borderRightColor: 'currentColor',
+                      animation: 'dsh-chat-mode-voice-spin 720ms linear infinite',
+                    },
+                  }),
+                )
+              : h(
+                  'svg',
+                  {
+                    width: 18,
+                    height: 18,
+                    viewBox: '0 0 24 24',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: 1.8,
+                    strokeLinecap: 'round',
+                    strokeLinejoin: 'round',
+                    'aria-hidden': 'true',
+                  },
+                  h('path', { d: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z' }),
+                  h('path', { d: 'M5 11a7 7 0 0 0 14 0' }),
+                  h('path', { d: 'M12 18v3' }),
+                ),
+        ),
+      );
+    }
+
     function SpikeRoot() {
       useSpike();
       const containerRef = React.useRef(null);
@@ -3184,6 +4225,10 @@ window.__ModuleLoader__.load({
                 '正在加载聊天页面…',
               )
             : null,
+          // 进入聊天时扫过聊天层的一道淡浪光（只做低透明度叠加，不改动 webview 内容）
+          h('div', { 'data-chat-tide-sheen': '1', 'aria-hidden': 'true', style: CHAT_TIDE_SHEEN_STYLE }),
+          // 网页版语音输入：麦克风按钮叠在网页输入框右下角（纸夹左侧）
+          h(VoiceControls),
         ),
         // 没有桌面桥时的提示（Web 环境），此时不覆盖应用
         chatVisible && state.bridge === 'missing'
@@ -3260,10 +4305,48 @@ window.__ModuleLoader__.load({
             appCtx = null;
             clearPendingBring();
             clearSidebarToggleHiding();
+            cancelVoice();
+            if (voiceScope && typeof voiceScope.dispose === 'function') {
+              try {
+                const pending = voiceScope.dispose();
+                if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+              } catch {
+                // 忽略
+              }
+            }
+            voiceScope = null;
+            voiceService = null;
+            voiceCatalog = null;
             releaseWebview();
           },
           'dsh-chat-mode:cleanup',
         );
+        // 网页版语音输入：惰性挂接官方语音服务（remote.speech），与 Harness Agent 同一套。
+        // 不能写进顶层 inject：官方语音输入被停用或尚未就绪时，插件仍要正常加载、聊天模式照常可用。
+        try {
+          voiceScope = ctx.inject(['remote', 'remote.speech'], (scope) => {
+            try {
+              voiceService = scope && scope.remote && scope.remote.speech ? scope.remote.speech : null;
+            } catch {
+              voiceService = null;
+            }
+            if (voiceService) {
+              state.voice.service = true;
+              notify();
+              refreshVoiceCatalog();
+            }
+            return () => {
+              voiceService = null;
+              voiceCatalog = null;
+              state.voice.service = false;
+              state.voice.catalogUsable = false;
+              cancelVoice();
+              notify();
+            };
+          });
+        } catch {
+          voiceService = null;
+        }
         // 常驻 overlay：聊天层 + 标题栏切换控件 + 诊断面板 + 带入工作对话框
         ctx.slots.inject('shell.overlay', () =>
           ctx.slots.register(

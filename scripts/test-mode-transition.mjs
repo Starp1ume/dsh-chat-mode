@@ -9,7 +9,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, CHAT_OVERLAY_ROOT_STYLE, modeThumbStyle, bringButtonMotionStyle };',
+  'return { chatLayerMotionStyle, prefersReducedMotion, DSH_TIDE_CSS, CHAT_TIDE_WAKE_STYLE, CHAT_TIDE_SHEEN_STYLE, CHAT_OVERLAY_ROOT_STYLE, modeThumbStyle, bringButtonMotionStyle };',
 );
 
 const SWELL = 'cubic-bezier(0.16, 0.84, 0.24, 1)';
@@ -91,6 +91,37 @@ test('潮光贴在聊天层左侧，以当前主题强调色绘制且不拦截�
   assert.match(wake.background, /radial-gradient\(120% 62% at 100% 16%/);
   assert.match(wake.background, /radial-gradient\(135% 76% at 100% 84%/);
   assert.match(wake.background, /color-mix\(in srgb, var\(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d6bfe\) 34%, transparent\)/);
+});
+
+test('进入聊天时有一道不挡点击的主题色浪光扫过，减少动态效果时关闭', () => {
+  const api = load();
+  const sheen = api.CHAT_TIDE_SHEEN_STYLE;
+  assert.equal(sheen.pointerEvents, 'none');
+  assert.equal(sheen.opacity, 0);
+  assert.equal(sheen.zIndex, 3);
+  assert.match(sheen.transform, /translate3d\(-130%, 0, 0\) skewX\(-12deg\)/);
+  // color-mix() 只接受两个颜色值；这里用「强调色 + 透明」与一段白色 stop，避免三色写法整条失效。
+  assert.match(
+    sheen.background,
+    /color-mix\(in srgb, var\(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d6bfe\) 20%, transparent\)/,
+  );
+  assert.match(sheen.background, /rgba\(255, 255, 255, 0\.28\)/);
+  const css = api.DSH_TIDE_CSS;
+  assert.ok(css.includes('@keyframes dsh-chat-mode-tide-sheen'));
+  assert.ok(css.includes('html[data-chat-mode-chat-visible="1"] [data-chat-tide-sheen] { animation: dsh-chat-mode-tide-sheen 900ms'));
+  assert.ok(css.includes('translate3d(265%, 0, 0) skewX(-12deg)'));
+  assert.ok(source.includes("'data-chat-tide-sheen': '1'"));
+  const reduced = css.slice(css.indexOf('@media'));
+  assert.ok(reduced.includes('[data-chat-tide-sheen] { animation: none !important; opacity: 0 !important; }'));
+});
+
+test('语音按钮与状态条的动效在减少动态效果时关闭', () => {
+  const css = load().DSH_TIDE_CSS;
+  const reduced = css.slice(css.indexOf('@media'));
+  assert.ok(reduced.includes('[data-chat-mode-voice-button], [data-chat-mode-voice-button] * { animation: none !important; transition: none !important; }'));
+  assert.ok(reduced.includes('[data-chat-mode-voice-pulse], [data-chat-mode-voice-wave] { display: none !important; }'));
+  assert.ok(reduced.includes('[data-chat-mode-voice-status], [data-chat-mode-voice-status] * { animation: none !important; transition: none !important; }'));
+  assert.ok(reduced.includes('[data-chat-mode-voice] { transition: none !important; }'));
 });
 
 test('菜单、切换控件、左上角开关与工作主区同步过渡', () => {
