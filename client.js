@@ -1419,6 +1419,8 @@ window.__ModuleLoader__.load({
           // SPA 登录 / 退出不会触发 did-navigate；主框架跳转时检测退出或自动保存。
           view.addEventListener('did-navigate-in-page', (event) => {
             if (!event || event.isMainFrame !== true) return;
+            // SPA 站内导航也视为离开当前会话；取消录音/识别，避免结果落入新会话。
+            cancelVoice();
             state.counters.navigateInPage += 1;
             record('did-navigate-in-page（页面内导航）');
             if (!handleSignInNavigation(typeof event.url === 'string' ? event.url : '')) {
@@ -3457,6 +3459,15 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function settleVoiceSession(session) {
+      if (!session) return;
+      if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+      }
+      if (voiceSession === session) voiceSession = null;
+    }
+
     async function startVoice() {
       const currentPhase = state.voice.phase;
       if (currentPhase === 'requesting' || currentPhase === 'recording' || currentPhase === 'transcribing') return;
@@ -3475,14 +3486,16 @@ window.__ModuleLoader__.load({
         showVoiceFeedback('当前环境不支持录音', true, 5000);
         return;
       }
+      // 在第一个 await 前占住代次：目录加载期间取消也必须让这次启动失效。
+      const run = ++voiceRun;
       const catalog = await refreshVoiceCatalog();
+      if (run !== voiceRun) return;
       if (!catalog || !voiceCatalogUsable(catalog)) {
         showVoiceFeedback('语音输入尚未就绪，请先在 Harness 设置中准备语音模型', true, 5000);
         return;
       }
       const limits = voiceLimits(catalog);
       const selection = voiceCatalogSelection(catalog);
-      const run = ++voiceRun;
       setVoicePhase('requesting', '正在请求麦克风…', false);
       let stream;
       try {
@@ -3557,7 +3570,7 @@ window.__ModuleLoader__.load({
       };
       recorder.onerror = () => {
         if (voiceSession === session) {
-          voiceSession = null;
+          settleVoiceSession(session);
           stopVoiceTracks(session);
           showVoiceFeedback('录音出错，请重试', true, 4500);
         }
@@ -3653,7 +3666,6 @@ window.__ModuleLoader__.load({
     async function finishVoice() {
       const session = voiceSession;
       if (!session || state.voice.phase !== 'recording') return;
-      voiceSession = null;
       if (session.timer) {
         clearTimeout(session.timer);
         session.timer = null;
@@ -3704,6 +3716,9 @@ window.__ModuleLoader__.load({
             ? '没有录到声音，请再试一次'
             : '语音识别失败：' + firstLine(error);
         showVoiceFeedback(message, true, 5000);
+      } finally {
+        // 识别期间保留 session 让 cancelVoice 能中止请求；成功/失败收尾时才释放。
+        if (session.run === voiceRun) settleVoiceSession(session);
       }
     }
 
@@ -3964,6 +3979,9 @@ window.__ModuleLoader__.load({
         {
           ref: wrapperRef,
           'data-chat-mode-voice': '1',
+          // 工作模式里保留节点让潮汐带走，但移出 Tab 顺序与无障碍树。
+          inert: !active,
+          'aria-hidden': active ? undefined : 'true',
           style: {
             position: 'absolute',
             inset: 0,
@@ -4016,8 +4034,13 @@ window.__ModuleLoader__.load({
             'data-chat-mode-voice-button': '1',
             'data-state': recording ? 'recording' : working ? 'transcribing' : 'idle',
             'aria-label': recording ? '停止语音输入' : '语音输入',
+            'aria-busy': working ? 'true' : undefined,
+            'aria-disabled': working ? 'true' : undefined,
             title: recording ? '停止并识别' : '语音输入',
+            disabled: !active,
+            tabIndex: active ? 0 : -1,
             onClick: () => {
+              if (!active) return;
               if (recording) finishVoice();
               else if (!working) startVoice();
             },
